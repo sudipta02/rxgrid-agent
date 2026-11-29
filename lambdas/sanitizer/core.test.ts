@@ -67,7 +67,8 @@ const toolTurn = (...uses: { id: string; name: string; input: object }[]): Harne
   ev("messageStop", { stopReason: "tool_use" }),
 ];
 
-function setup(turns: HarnessEvent[][], caller: Caller = ALICE) {
+type Verdict = { intervened: boolean; findings: string[] };
+function setup(turns: HarnessEvent[][], caller: Caller = ALICE, verdict: Verdict | Error = { intervened: false, findings: [] }) {
   const sessions = memorySessions();
   const sent: HarnessMessage[][] = [];
   const invoke = vi.fn(async function* (_t: string, _s: string, messages: HarnessMessage[]) {
@@ -77,6 +78,10 @@ function setup(turns: HarnessEvent[][], caller: Caller = ALICE) {
   const callUserTool = vi.fn(async (_t: string, tool: string, args: Record<string, unknown>) =>
     tool.endsWith("create_hold") ? { ok: true, hold_id: "HOLD-1", status: "PENDING", echo: args } : { ok: true, holds: [] },
   );
+  const checkOutput = vi.fn(async (_texts: string[]) => {
+    if (verdict instanceof Error) throw verdict;
+    return verdict;
+  });
   let n = 0;
   const deps: SanitizerDeps = {
     async verify(auth) {
@@ -87,11 +92,12 @@ function setup(turns: HarnessEvent[][], caller: Caller = ALICE) {
     invoke,
     callUserTool,
     userTools: { createHold: "rxgrid-create-hold___create_hold", listHolds: "rxgrid-list-holds___list_holds" },
+    checkOutput,
     now: () => NOW,
     newSessionId: () => [SID, SID2][n++]!,
   };
   const events: UiEvent[] = [];
-  return { deps, sessions, sent, invoke, callUserTool, events, emit: (e: UiEvent) => events.push(e) };
+  return { deps, sessions, sent, invoke, callUserTool, checkOutput, events, emit: (e: UiEvent) => events.push(e) };
 }
 
 const chatBody = (text: string, extra: object = {}) => JSON.stringify({ sessionId: SID, text, ...extra });
@@ -134,6 +140,7 @@ describe("sanitizer: sessions and request allowlist", () => {
     expect(t.events).toEqual([
       { type: "accepted" },
       { type: "text", delta: "Two pharmacies have Dolo 650." },
+      { type: "output_check", status: "passed" },
       { type: "done", stopReason: "end_turn" },
     ]);
   });
@@ -316,5 +323,63 @@ describe("User Gateway response parsing", () => {
       hold_id: "H",
     });
     expect(parseToolCallResponse('{"jsonrpc":"2.0","id":1,"error":{"message":"denied"}}', "application/json")).toMatchObject({ ok: false });
+  });
+});
+
+describe("layer 9: output guardrail on streamed text", () => {
+  it("checks all text of the request once, as OUTPUT blocks, before done", async () => {
+    const t = setup([
+      [ev("messageStart", {}), ev("contentBlockDelta", { contentBlockIndex: 0, delta: { text: "Crocin is " } }),
+        ev("contentBlockDelta", { contentBlockIndex: 0, delta: { text: "in stock." } }), ev("messageStop", { stopReason: "end_turn" })],
+    ]);
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("crocin"), t.emit);
+    expect(t.checkOutput).toHaveBeenCalledTimes(1);
+    expect(t.checkOutput).toHaveBeenCalledWith(["Crocin is in stock."]);
+    expect(t.events.slice(-2)).toEqual([{ type: "output_check", status: "passed" }, { type: "done", stopReason: "end_turn" }]);
+  });
+
+  it("R1: reports a guardrail intervention as blocked with the policy names", async () => {
+    const t = setup([textTurn("Take 2 tablets every 6 hours.")], ALICE, { intervened: true, findings: ["topic:DosingAdvice"] });
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("crocin"), t.emit);
+    expect(t.events).toContainEqual({ type: "output_check", status: "blocked", reason: "Output guardrail intervened (topic:DosingAdvice)." });
+    expect(t.events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+  });
+
+  it("fails closed: a guardrail error counts as blocked", async () => {
+    const t = setup([textTurn("Some reply.")], ALICE, new Error("ThrottlingException"));
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("crocin"), t.emit);
+    expect(t.events).toContainEqual(expect.objectContaining({ type: "output_check", status: "blocked" }));
+  });
+
+  it("skips the check when nothing was streamed (a hold awaiting confirmation)", async () => {
+    const t = setup([toolTurn({ id: "tu1", name: "create_hold", input: { qty: 5 } })]);
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("hold 5"), t.emit);
+    expect(t.checkOutput).not.toHaveBeenCalled();
+    expect(t.events.at(-1)).toEqual({ type: "done", stopReason: "awaiting_confirmation" });
+  });
+
+  it("splits long text into 4,000-char blocks without losing any", async () => {
+    const long = "a".repeat(9001);
+    const t = setup([textTurn(long)]);
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("x"), t.emit);
+    const blocks = t.checkOutput.mock.calls[0]![0];
+    expect(blocks.map((b) => b.length)).toEqual([4000, 4000, 1001]);
+    expect(blocks.join("")).toBe(long);
+  });
+
+  it("still checks text streamed before a hook stop, and before the new session's done", async () => {
+    const t = setup([
+      [ev("messageStart", {}), ev("contentBlockDelta", { contentBlockIndex: 0, delta: { text: "Partial answer" } }),
+        ev("hookEvent", { name: "rxgrid_result_guard", type: "after_tool_call", decision: "deny", reason: "x" }),
+        ev("messageStop", { stopReason: "hook_stopped" })],
+    ]);
+    await createSession(t.deps, "Bearer good");
+    await chat(t.deps, "Bearer good", chatBody("find"), t.emit);
+    expect(t.events.map((e) => e.type).slice(-3)).toEqual(["session", "output_check", "done"]);
   });
 });

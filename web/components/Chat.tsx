@@ -6,19 +6,17 @@ import type { SignedInUser } from "@/lib/auth";
 import type { SanitizerClient } from "@/lib/client";
 import { MAX_TEXT_CHARS } from "@/lib/events";
 import { MOCK_PROMPTS } from "@/lib/mock-client";
-import type { OutputGuard } from "@/lib/output-guard";
 import { useRxChat } from "@/lib/use-rx-chat";
 import { HoldDialog } from "./HoldDialog";
 import { MessageView } from "./MessageView";
 
 export function Chat(props: {
   client: SanitizerClient;
-  guard: OutputGuard;
   user: SignedInUser;
   mock: boolean;
   onSignOut(): void;
 }) {
-  const chat = useRxChat(props.client, props.guard);
+  const chat = useRxChat(props.client);
   const { state } = chat;
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);

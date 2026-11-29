@@ -7,6 +7,7 @@
  */
 import { ApiCallError, type SanitizerClient } from "./client";
 import { MAX_TEXT_CHARS, SESSION_TAG, type UiEvent } from "./events";
+import { mockOutputCheck } from "./output-guard";
 
 export interface MockUser {
   email: string;
@@ -262,6 +263,16 @@ export function mockClient(user: MockUser, opts: { delayMs?: number } = {}): San
     yield { type: "done", stopReason: "end_turn" };
   }
 
+  /** Like the sanitizer's withOutputCheck: verdict on the streamed text, sent before `done`. */
+  async function* withOutputCheck(events: AsyncGenerator<UiEvent>): AsyncGenerator<UiEvent> {
+    let text = "";
+    for await (const e of events) {
+      if (e.type === "text") text += e.delta;
+      if (e.type === "done" && text.trim()) yield mockOutputCheck(text);
+      yield e;
+    }
+  }
+
   return {
     async createSession(signal) {
       await sleep(delay * 4, signal);
@@ -269,7 +280,7 @@ export function mockClient(user: MockUser, opts: { delayMs?: number } = {}): San
       sessions.set(id, { revoked: false });
       return id;
     },
-    chat,
-    confirm,
+    chat: (sessionId, text, signal) => withOutputCheck(chat(sessionId, text, signal)),
+    confirm: (sessionId, toolUseId, approve, signal) => withOutputCheck(confirm(sessionId, toolUseId, approve, signal)),
   };
 }

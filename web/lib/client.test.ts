@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiCallError, errorFromResponse, httpClient } from "./client";
 import { reduce, initialState, type ChatState } from "./chat-state";
 import { mockClient, MOCK_USERS } from "./mock-client";
-import { mockOutputGuard } from "./output-guard";
+import { mockOutputCheck } from "./output-guard";
 
 const ndjson = (lines: object[], status = 200) =>
   new Response(lines.map((l) => JSON.stringify(l)).join("\n") + "\n", { status, headers: { "Content-Type": "application/x-ndjson" } });
@@ -115,8 +115,21 @@ describe("mock client through the reducer", () => {
     expect(JSON.stringify(await run(s0, c.chat(id, "a".repeat(2001)), "a1"))).toContain("TEXT_TOO_LONG");
   });
 
-  it("the mock output guard blocks dosing text (layer 9 demo)", async () => {
-    expect(await mockOutputGuard.check("Take 2 tablets of 500mg every 6 hours")).toMatchObject({ status: "blocked" });
-    expect(await mockOutputGuard.check("Crocin is in stock at PH-003.")).toEqual({ status: "passed" });
+  it("the mock output check blocks dosing text (layer 9 demo)", () => {
+    expect(mockOutputCheck("Take 2 tablets of 500mg every 6 hours")).toMatchObject({ status: "blocked" });
+    expect(mockOutputCheck("Crocin is in stock at PH-003.")).toEqual({ type: "output_check", status: "passed" });
+  });
+
+  it("like the sanitizer, the mock sends output_check before done, and blocks /leak", async () => {
+    const c = mockClient(staff, { delayMs: 0 });
+    const id = await c.createSession();
+    const types: string[] = [];
+    let check: unknown;
+    for await (const e of c.chat(id, "/leak")) {
+      types.push(e.type);
+      if (e.type === "output_check") check = e;
+    }
+    expect(types.slice(-2)).toEqual(["output_check", "done"]);
+    expect(check).toMatchObject({ status: "blocked" });
   });
 });

@@ -53,6 +53,11 @@ describe("parseUiEvent", () => {
     expect(parseUiEvent(null)).toBeNull();
   });
 
+  it("accepts output_check only with a known status", () => {
+    expect(parseUiEvent({ type: "output_check", status: "blocked", reason: "r" })).toEqual({ type: "output_check", status: "blocked", reason: "r" });
+    expect(parseUiEvent({ type: "output_check", status: "maybe" })).toBeNull();
+  });
+
   it("drops fields that aren't part of the event", () => {
     expect(parseUiEvent({ type: "tool", name: "create_hold", input: { qty: 999 } })).toEqual({ type: "tool", name: "create_hold" });
   });

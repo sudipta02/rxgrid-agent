@@ -156,8 +156,17 @@ describe("chat reducer: errors and layer 9", () => {
     expect(s.status).toBe("ready");
   });
 
-  it("stores the output check on the message", () => {
-    const s = reduce(sent(), { type: "output_checked", messageId: "a1", check: { status: "blocked", reason: "Dosing" } });
-    expect(msg(s, "a1").outputCheck).toEqual({ status: "blocked", reason: "Dosing" });
+  it("stores the server's output_check verdict on the message", () => {
+    const blocked = feed(sent(), [{ type: "text", delta: "x" }, { type: "output_check", status: "blocked", reason: "topic:DosingAdvice" }]);
+    expect(msg(blocked, "a1").outputCheck).toEqual({ status: "blocked", reason: "topic:DosingAdvice" });
+    const passed = feed(sent(), [{ type: "output_check", status: "passed" }]);
+    expect(msg(passed, "a1").outputCheck).toEqual({ status: "passed" });
+  });
+
+  it("a reply without a verdict is marked unchecked, but never overrides one", () => {
+    const none = reduce(sent(), { type: "output_unchecked", messageId: "a1", reason: "No check." });
+    expect(msg(none, "a1").outputCheck).toEqual({ status: "unchecked", reason: "No check." });
+    const had = reduce(feed(sent(), [{ type: "output_check", status: "passed" }]), { type: "output_unchecked", messageId: "a1", reason: "x" });
+    expect(msg(had, "a1").outputCheck).toEqual({ status: "passed" });
   });
 });

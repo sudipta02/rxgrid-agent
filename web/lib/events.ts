@@ -13,6 +13,8 @@ export type UiEvent =
   | { type: "hook"; name: string; hookType: string; decision?: string; reason?: string }
   | { type: "confirm"; toolUseId: string; hold: Record<string, unknown> }
   | { type: "hold_result"; result: Record<string, unknown> }
+  /** Layer 9: the sanitizer's output-guardrail verdict on this request's text, sent before `done`. */
+  | { type: "output_check"; status: "passed" | "blocked"; reason?: string }
   | { type: "done"; stopReason: string }
   | { type: "error"; code: string; message: string };
 
@@ -43,6 +45,10 @@ export function parseUiEvent(v: unknown): UiEvent | null {
       return isStr(v.toolUseId) && isObj(v.hold) ? { type: "confirm", toolUseId: v.toolUseId, hold: v.hold } : null;
     case "hold_result":
       return isObj(v.result) ? { type: "hold_result", result: v.result } : null;
+    case "output_check":
+      return (v.status === "passed" || v.status === "blocked") && optStr(v.reason)
+        ? { type: "output_check", status: v.status, reason: v.reason }
+        : null;
     case "done":
       return isStr(v.stopReason) ? { type: "done", stopReason: v.stopReason } : null;
     case "error":

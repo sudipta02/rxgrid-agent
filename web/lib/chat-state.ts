@@ -19,9 +19,11 @@ export type Part =
   | { type: "session_rotated"; reason: string }
   | { type: "error"; code: string; message: string; status?: number };
 
-/** Layer 9: the output guardrail's verdict on an assistant message's final text. */
+/**
+ * Layer 9: the output guardrail's verdict on an assistant message's text. Set by the sanitizer's
+ * `output_check` event; "unchecked" when a stream with text ended without one.
+ */
 export type OutputCheck =
-  | { status: "pending" }
   | { status: "passed" }
   | { status: "blocked"; reason: string }
   | { status: "unchecked"; reason: string };
@@ -65,7 +67,8 @@ export type Action =
   | { type: "request_failed"; messageId: string; code: string; message: string; status?: number }
   /** The stream ended without a `done` (dropped connection, Lambda timeout). */
   | { type: "stream_ended"; messageId: string }
-  | { type: "output_checked"; messageId: string; check: OutputCheck }
+  /** The stream ended with text but no `output_check`: record that it was never checked. */
+  | { type: "output_unchecked"; messageId: string; reason: string }
   | { type: "dismiss_banner" };
 
 export function normalizeDecision(d: string | undefined): HookDecision {
@@ -170,8 +173,10 @@ export function reduce(state: ChatState, action: Action): ChatState {
         status: "ready",
       };
 
-    case "output_checked":
-      return updateMessage(state, action.messageId, (m) => ({ ...m, outputCheck: action.check }));
+    case "output_unchecked":
+      return updateMessage(state, action.messageId, (m) =>
+        m.outputCheck ? m : { ...m, outputCheck: { status: "unchecked", reason: action.reason } },
+      );
 
     case "dismiss_banner":
       return { ...state, banner: undefined };
@@ -221,6 +226,14 @@ function applyEvent(state: ChatState, id: string, ev: UiEvent): ChatState {
       };
     case "hold_result":
       return addPart(state, id, { type: "hold_result", result: ev.result });
+    case "output_check":
+      return updateMessage(state, id, (m) => ({
+        ...m,
+        outputCheck:
+          ev.status === "passed"
+            ? { status: "passed" }
+            : { status: "blocked", reason: ev.reason ?? "Output guardrail intervened." },
+      }));
     case "session": {
       if (!state.sessionId || state.sessionId === ev.sessionId) return { ...state, sessionId: ev.sessionId };
       // A new id mid-conversation: the server revoked the old session (hook_stopped).

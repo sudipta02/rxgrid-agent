@@ -73,7 +73,6 @@ function PartView({ part }: { part: Part }) {
 function OutputCheckBadge({ m }: { m: ChatMessage }) {
   const c = m.outputCheck;
   if (!c) return m.parts.some((p) => p.type === "text") ? <span className="rx-badge">streaming · not yet checked</span> : null;
-  if (c.status === "pending") return <span className="rx-badge">checking output…</span>;
   if (c.status === "passed") return <span className="rx-badge rx-badge-ok">✓ output guardrail passed</span>;
   if (c.status === "unchecked") return <span className="rx-badge rx-badge-muted">not checked: {c.reason}</span>;
   return null;

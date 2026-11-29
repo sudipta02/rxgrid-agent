@@ -1,14 +1,14 @@
 "use client";
 /**
  * useRxChat: the chat hook. Runs one request at a time against a SanitizerClient (real or
- * mock), feeds every UiEvent through the pure reducer in chat-state.ts, and runs the layer 9
- * output check on each assistant message once its stream is done.
+ * mock), and feeds every UiEvent through the pure reducer in chat-state.ts. The layer 9 verdict
+ * arrives from the server as an `output_check` event; a stream with text but no verdict is
+ * marked "unchecked" rather than trusted.
  */
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { initialState, reduce, type ChatState } from "./chat-state";
 import { ApiCallError, type SanitizerClient } from "./client";
 import type { UiEvent } from "./events";
-import type { OutputGuard } from "./output-guard";
 
 const newMsgId = () => crypto.randomUUID();
 
@@ -21,7 +21,7 @@ export interface RxChat {
   dismissBanner(): void;
 }
 
-export function useRxChat(client: SanitizerClient, guard: OutputGuard): RxChat {
+export function useRxChat(client: SanitizerClient): RxChat {
   const [state, dispatch] = useReducer(reduce, initialState);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -51,10 +51,12 @@ export function useRxChat(client: SanitizerClient, guard: OutputGuard): RxChat {
       abortRef.current = ac;
       let sawDone = false;
       let text = "";
+      let checked = false;
       try {
         for await (const event of events(ac.signal)) {
           dispatch({ type: "event", messageId, event });
           if (event.type === "text") text += event.delta;
+          if (event.type === "output_check") checked = true;
           if (event.type === "done") sawDone = true;
         }
         if (!sawDone) dispatch({ type: "stream_ended", messageId });
@@ -68,17 +70,11 @@ export function useRxChat(client: SanitizerClient, guard: OutputGuard): RxChat {
       } finally {
         if (abortRef.current === ac) abortRef.current = null;
       }
-      // Layer 9: check the final text once the stream is over (see output-guard.ts).
-      if (text.trim()) {
-        dispatch({ type: "output_checked", messageId, check: { status: "pending" } });
-        try {
-          dispatch({ type: "output_checked", messageId, check: await guard.check(text) });
-        } catch {
-          dispatch({ type: "output_checked", messageId, check: { status: "unchecked", reason: "The output check failed." } });
-        }
+      if (text.trim() && !checked) {
+        dispatch({ type: "output_unchecked", messageId, reason: "No output check was received for this reply." });
       }
     },
-    [guard],
+    [],
   );
 
   const send = useCallback(

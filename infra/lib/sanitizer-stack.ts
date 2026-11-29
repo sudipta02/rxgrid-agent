@@ -24,6 +24,11 @@ export interface SanitizerStackProps extends StackProps {
   /** User Gateway tool names, "<target>___<tool>". */
   createHoldTool: string;
   listHoldsTool: string;
+  /**
+   * Guardrail applied to the agent's streamed text with source OUTPUT (layer 9): `rxgrid-input`
+   * from HooksStack, whose dosing topic and content filters also have output settings.
+   */
+  outputGuardrail: { id: string; arn: string; version: string };
 }
 
 /**
@@ -60,7 +65,7 @@ export class SanitizerStack extends Stack {
     });
     const role = new iam.Role(this, "SanitizerRole", {
       assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
-      description: "RxGrid sanitizer API: own logs and the Sessions table only",
+      description: "RxGrid sanitizer API: own logs, the Sessions table, and ApplyGuardrail on the output guardrail",
     });
     role.addToPolicy(
       new iam.PolicyStatement({
@@ -75,6 +80,15 @@ export class SanitizerStack extends Stack {
         sid: "Sessions",
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
         resources: [sessions.tableArn],
+      }),
+    );
+
+    // Layer 9: one guardrail only. ApplyGuardrail is the only Bedrock action (no model invocation).
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "ApplyOutputGuardrail",
+        actions: ["bedrock:ApplyGuardrail"],
+        resources: [props.outputGuardrail.arn],
       }),
     );
 
@@ -98,6 +112,8 @@ export class SanitizerStack extends Stack {
         USER_GATEWAY_URL: props.userGatewayUrl,
         CREATE_HOLD_TOOL: props.createHoldTool,
         LIST_HOLDS_TOOL: props.listHoldsTool,
+        OUTPUT_GUARDRAIL_ID: props.outputGuardrail.id,
+        OUTPUT_GUARDRAIL_VERSION: props.outputGuardrail.version,
         ALLOWED_ORIGINS: allowedOrigins.join(","),
       },
       bundling: { format: OutputFormat.ESM, minify: true, sourceMap: false, target: "node22" },

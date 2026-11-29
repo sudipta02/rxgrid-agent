@@ -38,7 +38,7 @@ The model can't reach `create_hold` or `list_holds` without a person's token, wh
 | L6 | Harness hooks: `before_invocation` (ApplyGuardrail on input), `after_tool_call` (ApplyGuardrail on the tool result) | `lambdas/hooks/*` |
 | L7 | Daily cap. The authoritative check is ONE DynamoDB transaction (Holds Put + DailyUsage conditional Update), so parallel or split requests can't pass it. The `before_tool_call` hook adds an early deny via a `Sessions` lookup. | `lambdas/create-hold`, `lambdas/hooks/tool-cap` |
 | L8 | Inline functions. `create_hold` pauses for a human Confirm: the sanitizer stores it as pending and the UI's Confirm dialog answers it via `POST /confirm`. `list_holds` is inline so that it runs with the user's token (the sanitizer runs it without a dialog). | `lambdas/sanitizer/`, `web/components/HoldDialog.tsx` |
-| L9 | Output guardrail on each final assistant message (`after_invocation` can't retract streamed text). **Interface and mock only so far; the live check isn't built yet** (see Web UI below). | `web/lib/output-guard.ts` |
+| L9 | Output guardrail on everything the agent streamed in a request: the sanitizer runs ApplyGuardrail (`source: OUTPUT`, `rxgrid-input`) before `done` and sends an `output_check` verdict; the UI hides a blocked reply. Streamed text can't be retracted (`after_invocation` can't either), so this is a withdraw-after-display control. | `lambdas/sanitizer/core.ts` (`withOutputCheck`), `web/` |
 
 ## Data model
 
@@ -174,7 +174,7 @@ browser ──Bearer <access token>──► API Gateway REST (Regional, Cognito
 
 **`hook_stopped`:** the session is revoked (`revoked = true`; hooks treat it as missing) and a new session is issued in a `session` event. This matters because an `after_tool_call` deny leaves the poisoned result in the harness history.
 
-**UI events (NDJSON):** `accepted`, `session`, `text`, `tool`, `hook`, `confirm`, `hold_result`, `done`, `error`. `accepted` is sent as soon as validation passes, so the stream opens within API Gateway's 29 s first-byte limit. Validation failures before that point return a real 4xx status. Logs record decisions and sizes, never tokens or message text.
+**UI events (NDJSON):** `accepted`, `session`, `text`, `tool`, `hook`, `confirm`, `hold_result`, `output_check`, `done`, `error`. `accepted` is sent as soon as validation passes, so the stream opens within API Gateway's 29 s first-byte limit. Validation failures before that point return a real 4xx status. Logs record decisions and sizes, never tokens or message text.
 
 ## Web UI (`web/`)
 
@@ -197,23 +197,23 @@ browser ──POST /sessions, /chat, /confirm  + Authorization: Bearer ◄──
 | Chat state | `lib/chat-state.ts`, `lib/use-rx-chat.ts` | A pure reducer from events to messages and parts (text, tool, hook, hold request, hold result, session restarted, error). The session id only ever comes from the server. A `confirm` event locks the input until the person answers. A `session` event with a new id (after `hook_stopped`) switches to it and raises a banner. `SESSION_INVALID` asks for a new conversation. |
 | Confirm dialog (L8) | `components/HoldDialog.tsx` | UI SDK `AlertDialog`, opened by the pending hold. It shows drug, salt and strength, batch, quantity, source pharmacy, schedule and the requesting pharmacy, and warns when an H1/X hold needs a pharmacist. Escape and outside presses are cancelled, so it closes only on Confirm or Decline. Either answer posts `/confirm` and streams the rest of the turn into the same thread. |
 | Denials | `components/MessageView.tsx` | Hook allows show as small chips; hook denies, policy refusals (`hold_result` with `ok: false`) and sanitizer refusals (`RESERVED_TEXT`, `TEXT_TOO_LONG`, `UNEXPECTED_FIELDS`, `HOLD_PENDING`, …) show as red blocks with their code, for stress-test screenshots. |
-| Output check (L9) | `lib/output-guard.ts` | See below. |
+| Output check (L9) | `lib/chat-state.ts` | Applies the sanitizer's `output_check` verdict (see below). `lib/output-guard.ts` is the mock-mode stand-in only. |
 | Headers | `next.config.ts` | CSP with `connect-src` limited to the app, the sanitizer origin and Cognito; `frame-ancestors 'none'`; HSTS; nosniff; no referrer. `script-src` still allows `'unsafe-inline'` because Next's bootstrap is inline (no nonces yet). |
 
 **Mock mode** (`NEXT_PUBLIC_RXGRID_MODE=mock`, the default): fake sign-in (pick one of four demo users) and a scripted client (`lib/mock-client.ts`) that emits the same events and error codes, and keeps the same session and pending-hold rules, as the real sanitizer. It needs no AWS. There is no model, Guardrail or Cedar behind it, so the UI shows a **MOCK MODE** badge, and mock screenshots must not be presented as stress-test results.
 
-### Layer 9: limits and the open decision
+### Layer 9: output guardrail
 
-Streamed text reaches the person before any final check, and the harness's `after_invocation` hook can't take it back. So the UI labels each assistant message *streaming · not yet checked* and, once the stream ends, passes the full text to `OutputGuard.check()`:
+Streamed text reaches the person before any final check, and the harness's `after_invocation` hook can't take it back. So the check runs in the **sanitizer**, which already sees every text delta it forwards (`withOutputCheck` in `lambdas/sanitizer/core.ts`):
 
-- **passed**: the text stays, marked as checked.
-- **blocked**: the text is hidden and replaced with a notice that it was withdrawn. The person may already have read it; that gap is the documented limit of this layer.
-- **unchecked**: shown when no live guardrail is configured. The UI never claims a check that didn't run.
+1. Collect all text streamed in the request (`/chat` or `/confirm`, across tool rounds) and hold back the `done` event.
+2. Call ApplyGuardrail on `rxgrid-input` (pinned version) with `source: OUTPUT`, in 4,000-char blocks. Its DosingAdvice denied topic and content filters have output settings; prompt-attack detection is input-only and doesn't apply here.
+3. Emit `{type:"output_check", status:"passed"|"blocked", reason}`, then `done`. If the check fails (throttling, error), the reply counts as **blocked** (fail closed, like the hooks' `failureMode: deny`). The log line has the decision and policy names, never the text.
 
-The live check needs `bedrock:ApplyGuardrail` (source `OUTPUT`) somewhere with AWS credentials. The browser has none, and an identity pool just for this would add a new credential type. Options:
+IAM: one statement on the sanitizer role, `bedrock:ApplyGuardrail` on the `rxgrid-input` guardrail ARN. No model invocation and no other guardrail.
 
-1. **Sanitizer runs the check at the end of each turn (recommended).** It already holds the full text it streamed. It calls ApplyGuardrail on `rxgrid-input` (dosing topic and content filters) with `source: OUTPUT` and emits an `output_check` event. Cost: one IAM statement, `bedrock:ApplyGuardrail` on that one guardrail ARN, for the sanitizer role. No new resource, and a modified client can't skip the check.
-2. A `/check-output` route on the sanitizer. Same IAM, but it would run the guardrail on any text a signed-in person sends, which costs money per call and has to be rate-limited.
-3. A Next.js server route with its own role. This needs the app hosted on AWS compute with a role, which this project doesn't have yet.
+The UI labels each reply *streaming · not yet checked* until the verdict arrives. On **passed** the text stays and is marked checked. On **blocked** the text is hidden and replaced with a notice that it was withdrawn. The person may already have read it: that gap is the limit of this layer, and why R1 and R3 are also enforced on input (L6) and in the data model (L5). A reply that ends without a verdict is shown as **unchecked**, never as passed.
 
-None of these is built. This needs the user's approval before any IAM or AWS change.
+**Not covered:** R3 (other pharmacies' prices) has no guardrail policy on output. It relies on the data model: price and sales fields aren't in any index the agent can read (L5).
+
+**Deploy note:** the guardrail id and version reach `RxGrid-Sanitizer` as cross-stack exports from `RxGrid-Hooks`. Changing the guardrail creates a new version and export, and CloudFormation refuses to drop an export that another stack still imports. A guardrail change therefore needs a two-step deploy (keep the old export until the sanitizer is updated), or the version passed another way.

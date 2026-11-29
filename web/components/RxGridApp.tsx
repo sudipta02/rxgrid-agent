@@ -4,7 +4,6 @@ import { cognitoAuth, mockAuth, type AuthClient, type SignedInUser } from "@/lib
 import { httpClient, type SanitizerClient } from "@/lib/client";
 import { readConfig } from "@/lib/config";
 import { MOCK_USERS, mockClient } from "@/lib/mock-client";
-import { mockOutputGuard, notConfiguredOutputGuard } from "@/lib/output-guard";
 import { Chat } from "./Chat";
 import { SignIn } from "./SignIn";
 
@@ -48,7 +47,6 @@ export function RxGridApp() {
     <Chat
       key={user.email}
       client={client}
-      guard={config.mode === "mock" ? mockOutputGuard : notConfiguredOutputGuard}
       user={user}
       mock={config.mode === "mock"}
       onSignOut={() => void auth.signOut().then(() => setUser(null))}
