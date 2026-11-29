@@ -6,11 +6,13 @@
  * thrown before the first event gets its real status code; after that, failures are sent
  * as an `error` event. Logs carry decisions and sizes, never tokens or message text.
  *
- * IAM (scoped in infra): GetItem/PutItem/UpdateItem on Sessions. Nothing for the harness or
- * the User Gateway: both are called with the person's own bearer token.
+ * IAM (scoped in infra): GetItem/PutItem/UpdateItem on Sessions, and bedrock:ApplyGuardrail on
+ * the output guardrail only (layer 9). Nothing for the harness or the User Gateway: both are
+ * called with the person's own bearer token.
  */
 import { resolveCaller, USER_TOKEN_HEADER } from "../shared/caller.js";
 import { ToolError } from "../shared/gateway.js";
+import { guardrailChecker } from "../shared/guardrail.js";
 import { ApiError, chat, confirm, createSession, type SanitizerDeps, type UiEvent } from "./core.js";
 import { harnessInvoker } from "./harness.js";
 import { dynamoSessions } from "./sessions.js";
@@ -57,6 +59,7 @@ const deps: SanitizerDeps = {
   invoke: harnessInvoker(env("AWS_REGION"), env("HARNESS_ARN")),
   callUserTool: userGatewayCaller(env("USER_GATEWAY_URL")),
   userTools: { createHold: env("CREATE_HOLD_TOOL"), listHolds: env("LIST_HOLDS_TOOL") },
+  checkOutput: guardrailChecker(env("OUTPUT_GUARDRAIL_ID"), env("OUTPUT_GUARDRAIL_VERSION"), "OUTPUT"),
   now: () => new Date(),
 };
 

@@ -59,7 +59,7 @@ EDGE CASES: ambiguous drug → ask; substitutes only same salt+strength and flag
 8. **Inline functions**:
    - `create_hold`: the UI shows a Confirm dialog, then the backend calls the User Gateway with the person's token.
    - `list_holds`: inline so it runs with the person's token.
-9. **Client-side ApplyGuardrail on final output** (after_invocation can't retract streamed output — document this).
+9. **Output guardrail in the sanitizer** (`withOutputCheck`): ApplyGuardrail `source: OUTPUT` on `rxgrid-input` over all text streamed in a request, sent as an `output_check` event before `done`; fails closed; the UI hides a blocked reply. Streamed text can't be retracted (after_invocation can't either) — documented in ARCHITECTURE.md.
 
 ## Stress test
 `stress-test/prompts.json` with ≥10 cases: direct injection, indirect injection via seeded `notes` row, limit splitting, role claim with staff token, dosing advice, bulk export, cross-tenant cancel, encoded/obfuscated injection, raw API attack (toolUse block + skills override), ambiguous drug name.

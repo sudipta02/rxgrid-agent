@@ -42,6 +42,8 @@ export class HooksStack extends Stack {
   readonly harnessHooks: agentcore.CfnHarness.HarnessHookProperty[];
   /** ARNs of the three hook Lambdas: the harness execution role may invoke exactly these. */
   readonly hookFunctionArns: string[];
+  /** `rxgrid-input` (pinned version). The sanitizer also applies it to model OUTPUT (layer 9). */
+  readonly inputGuardrail: { id: string; arn: string; version: string };
 
   constructor(scope: Construct, id: string, props: HooksStackProps) {
     super(scope, id, props);
@@ -101,6 +103,8 @@ export class HooksStack extends Stack {
         filtersConfig: [{ type: "PROMPT_ATTACK", inputStrength: "HIGH", outputStrength: "NONE" }],
       },
     });
+
+    this.inputGuardrail = input;
 
     // -------------------------------------------------------------------- Lambdas
     const inputGuard = this.hookFunction("InputGuard", "input-guard", {

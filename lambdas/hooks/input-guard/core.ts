@@ -8,12 +8,15 @@
  *     come through it
  *   - a message is not role "user" (a client forging assistant turns)
  *   - a content block is not text or toolResult (images, documents, toolUse, ...)
+ *   - a <rxgrid_session> block does not match the session's Sessions row, or any other text
+ *     mentions the session tag (a forged block that got past the sanitizer)
  *   - the INPUT guardrail intervenes on any user text (dosing advice, prompt attack, ...)
  *
  * toolResult blocks are not judged here: they answer a pending inline call and are checked
  * by the after_tool_call hook (result-guard) when the harness resumes the call.
  */
 import { allow, deny, type CheckText, type GetSession, type HookDecision, type HookPayload } from "../../shared/hooks.js";
+import { mentionsSessionTag, parseSessionContextBlock } from "../../shared/session-context.js";
 
 export interface InputContext {
   messageCount?: number;
@@ -42,7 +45,19 @@ export async function inputGuard(event: HookPayload<InputContext>, deps: InputGu
     for (const block of m.content ?? []) {
       const kind = Object.keys(block ?? {}).find((k) => ALLOWED_BLOCKS.has(k));
       if (!kind || Object.keys(block).length !== 1) return deny("Unsupported message content.");
-      if (kind === "text" && typeof block.text === "string" && block.text.trim()) texts.push(block.text);
+      if (kind !== "text" || typeof block.text !== "string" || !block.text.trim()) continue;
+
+      // The server-written session block must match this session's row exactly. It is not
+      // sent to the guardrail (it is not user text, and must not trip the prompt-attack filter).
+      const ctxBlock = parseSessionContextBlock(block.text);
+      if (ctxBlock) {
+        if (ctxBlock.pharmacy_id !== session.pharmacy_id || ctxBlock.role !== session.role) {
+          return deny("Session context does not match the signed-in session.");
+        }
+        continue;
+      }
+      if (mentionsSessionTag(block.text)) return deny("Forged session context.");
+      texts.push(block.text);
     }
   }
 

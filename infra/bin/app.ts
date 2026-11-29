@@ -59,4 +59,5 @@ new SanitizerStack(app, "RxGrid-Sanitizer", {
   userGatewayUrl: tools.userGateway.gatewayUrl!,
   createHoldTool: gatewayToolName(TARGETS.createHold),
   listHoldsTool: gatewayToolName(TARGETS.listHolds),
+  outputGuardrail: hooks.inputGuardrail,
 });

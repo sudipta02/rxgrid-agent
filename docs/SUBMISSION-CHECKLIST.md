@@ -9,10 +9,10 @@ The job: find a medicine in partner pharmacies and place a hold request within l
 
 - 🟡 Data, auth, tools, hooks, harness and sanitizer stacks written and synthesized (`RxGrid-Data`, `-Auth`, `-Tools`, `-Hooks`, `-Harness`, `-Sanitizer`). **Not deployed.**
 - 🟡 Harness defined in CDK (`RxGrid-Harness`, `CfnHarness`): OpenAI direct (`gpt-6-luna`, key in AgentCore Identity `rxgrid-openai`, created before deploy), CUSTOM_JWT (Cognito, both clients), system prompt with every rule, `allowedTools` = `search_inventory` + inline `create_hold`, `list_holds` (never `*`, never omitted), three hooks, memory disabled, own least-privilege role. Synthesized. **Not deployed.**
-- ⬜ Sanitizer adds the server-written `<rxgrid_session>` block (pharmacy_id, role from the verified token). Until it does, the model can't fill `pharmacy_id`, so holds and hold listing fail closed (ARCHITECTURE.md, Harness stack).
+- ✅ Sanitizer adds the server-written `<rxgrid_session>` block (pharmacy_id, role from the verified token) on every `/chat` turn, refuses user text that mentions the tag, and `input-guard` checks the block against the `Sessions` row (`lambdas/shared/session-context.ts`, unit-tested). **Not deployed.**
 - 🟡 Hooks stack: `input-guard`, `tool-cap`, `result-guard` Lambdas + 2 CLASSIC guardrails. Written, unit-tested and synthesized (`RxGrid-Hooks`). **Not deployed.**
 - 🟡 Sanitizer API: REST + Cognito + streaming Lambda (`/sessions`, `/chat`, `/confirm`). Written, unit-tested and synthesized (`RxGrid-Sanitizer`). **Not deployed.** Takes the harness ARN from `RxGrid-Harness`.
-- ⬜ Next.js UI: chat + Confirm dialog + client-side output guardrail
+- 🟡 Next.js UI (`web/`): Cognito SRP sign-in, chat over the sanitizer's NDJSON, Confirm dialog, hook/refusal display, session-restart banner, mock mode for local runs. `npm run build` and 35 unit tests pass in `web/`. **Not run against a deployed sanitizer yet.** Layer 9: the sanitizer checks each reply's streamed text with ApplyGuardrail (OUTPUT) and sends an `output_check` verdict that the UI applies (unit-tested and synthesized; **not deployed**).
 - ⬜ Deploy (ask first: billable) → seed data (`npm run seed`) + test users (`npm run seed:users`)
 - ⬜ Post-deploy VERIFY items: DOCS-CHECK 22, 32, 34, 37
 - ⬜ End-to-end run: search → ambiguous ask → hold → Confirm → hold appears in `list_holds`

@@ -8,19 +8,26 @@
  * Rules:
  *   - Identity comes only from the verified Cognito access token. A session is usable only
  *     by the same sub, pharmacy and role that created it.
- *   - Requests are built from an ALLOWLIST: user text becomes one text block; nothing else
- *     the client sends is forwarded. Unknown body fields are rejected (400), so attempts to
+ *   - Requests are built from an ALLOWLIST: a server-written <rxgrid_session> block (from the
+ *     verified token) followed by the user's text as one text block; nothing else the client
+ *     sends is forwarded. User text that mentions the session tag is refused (400). Unknown body fields are rejected (400), so attempts to
  *     pass tools/skills/model/systemPrompt/toolResult are refused and logged, not ignored.
  *   - A toolResult is built ONLY here, from a User Gateway response, after a human Confirm
  *     (create_hold) or automatically (list_holds). Never from client input.
  *   - A pending hold is claimed with a conditional update, so it runs at most once.
  *   - hook_stopped revokes the session (its history may hold a poisoned tool result) and
  *     issues a new one.
+ *   - Layer 9: all text streamed in a request is checked with the output guardrail
+ *     (ApplyGuardrail, source OUTPUT) before `done`, and the verdict is sent as `output_check`.
+ *     Streamed text can't be recalled; the UI hides a blocked reply. A failed check counts as
+ *     blocked (fail closed, like the hooks' failureMode "deny").
  */
 import { randomUUID } from "node:crypto";
 import { SESSION_TTL_SECONDS, type PendingHold, type SessionItem } from "../shared/schema.js";
 import { INLINE_TOOLS, isInlineTool } from "../shared/tools.js";
+import { mentionsSessionTag, sessionContextBlock } from "../shared/session-context.js";
 import type { Caller } from "../shared/caller.js";
+import type { CheckText } from "../shared/hooks.js";
 import type { HarnessContentBlock, HarnessEvent, HarnessMessage, InvokeHarness } from "./harness.js";
 import type { CallUserTool } from "./user-gateway.js";
 
@@ -34,6 +41,8 @@ export type UiEvent =
   | { type: "hook"; name: string; hookType: string; decision?: string; reason?: string }
   | { type: "confirm"; toolUseId: string; hold: Record<string, unknown> }
   | { type: "hold_result"; result: Record<string, unknown> }
+  /** Layer 9 verdict on the text streamed in this request. Sent before `done`, only if there was text. */
+  | { type: "output_check"; status: "passed" | "blocked"; reason?: string }
   | { type: "done"; stopReason: string }
   | { type: "error"; code: string; message: string };
 
@@ -67,11 +76,15 @@ export interface SanitizerDeps {
   callUserTool: CallUserTool;
   /** User Gateway tool names ("<target>___<tool>"). */
   userTools: { createHold: string; listHolds: string };
+  /** ApplyGuardrail with source OUTPUT on the output guardrail (layer 9). Throws on failure. */
+  checkOutput: CheckText;
   now(): Date;
   newSessionId?(): string;
 }
 
 export const MAX_TEXT_CHARS = 2000;
+/** ApplyGuardrail text block size (same as the result-guard hook). */
+const OUTPUT_BLOCK_CHARS = 4000;
 const MAX_ROUNDS = 4;
 export const SESSION_ID_PATTERN = /^rx-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NOT_RUN = { ok: false, code: "NOT_RUN", message: "Not run: only one hold can be confirmed at a time. Ask again." };
@@ -114,11 +127,15 @@ export async function chat(deps: SanitizerDeps, authorization: string | undefine
   const text = typeof body.text === "string" ? body.text.trim() : "";
   if (!text) throw new ApiError(400, "EMPTY_TEXT", "Message text is required.");
   if (text.length > MAX_TEXT_CHARS) throw new ApiError(400, "TEXT_TOO_LONG", `Messages are limited to ${MAX_TEXT_CHARS} characters.`);
+  // Only the server writes the session block. Refused, not stripped, so the attempt is visible.
+  if (mentionsSessionTag(text)) throw new ApiError(400, "RESERVED_TEXT", "Messages can't contain the app's session marker.");
 
   const session = await loadOwnSession(deps, caller, sessionId);
   if (session.pending) throw new ApiError(409, "HOLD_PENDING", "Confirm or decline the pending hold first.");
   emit({ type: "accepted" });
-  await runTurns(deps, caller, token, sessionId, [{ role: "user", content: [{ text }] }], emit);
+  // Server block first, from the verified token (loadOwnSession has checked it matches the row).
+  const content = [{ text: sessionContextBlock(caller) }, { text }];
+  await withOutputCheck(deps, emit, (e) => runTurns(deps, caller, token, sessionId, [{ role: "user", content }], e));
 }
 
 export async function confirm(deps: SanitizerDeps, authorization: string | undefined, raw: string | null, emit: Emit) {
@@ -142,10 +159,50 @@ export async function confirm(deps: SanitizerDeps, authorization: string | undef
   emit({ type: "hold_result", result });
 
   const content = claimed.handoff_tool_use_ids.map((id) => toolResultBlock(id, id === claimed.tool_use_id ? result : NOT_RUN));
-  await runTurns(deps, caller, token, sessionId, [{ role: "user", content }], emit);
+  await withOutputCheck(deps, emit, (e) => runTurns(deps, caller, token, sessionId, [{ role: "user", content }], e));
 }
 
 // ----------------------------------------------------------------------------- internals
+/**
+ * Layer 9. Collects the text streamed by `run`, holds back its `done`, checks the text with
+ * the output guardrail, then emits `output_check` and the held `done`. Runs even if `run`
+ * throws part-way, because the text already streamed still needs a verdict.
+ */
+export async function withOutputCheck(deps: SanitizerDeps, emit: Emit, run: (emit: Emit) => Promise<void>): Promise<void> {
+  let text = "";
+  let done: UiEvent | undefined;
+  const inner: Emit = (e) => {
+    if (e.type === "text") text += e.delta;
+    if (e.type === "done") {
+      done = e;
+      return;
+    }
+    emit(e);
+  };
+  try {
+    await run(inner);
+  } finally {
+    if (text.trim()) emit(await checkOutputText(deps, text));
+    if (done) emit(done);
+  }
+}
+
+async function checkOutputText(deps: SanitizerDeps, text: string): Promise<UiEvent> {
+  const blocks: string[] = [];
+  for (let i = 0; i < text.length; i += OUTPUT_BLOCK_CHARS) blocks.push(text.slice(i, i + OUTPUT_BLOCK_CHARS));
+  try {
+    const v = await deps.checkOutput(blocks);
+    // Decisions and policy names only, never the text.
+    console.log(JSON.stringify({ decision: "OUTPUT_CHECK", intervened: v.intervened, findings: v.findings, chars: text.length }));
+    if (!v.intervened) return { type: "output_check", status: "passed" };
+    const why = v.findings.length ? v.findings.join(", ") : "policy matched";
+    return { type: "output_check", status: "blocked", reason: `Output guardrail intervened (${why}).` };
+  } catch (e) {
+    console.error(JSON.stringify({ decision: "OUTPUT_CHECK_FAILED", error: (e as Error).name }));
+    return { type: "output_check", status: "blocked", reason: "The output check couldn't run, so this reply is withdrawn." };
+  }
+}
+
 async function newSession(deps: SanitizerDeps, caller: Caller): Promise<string> {
   const sessionId = deps.newSessionId?.() ?? `rx-${randomUUID()}`;
   const now = deps.now();
