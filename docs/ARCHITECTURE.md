@@ -37,8 +37,8 @@ The model can't reach `create_hold` or `list_holds` without a person's token, wh
 | L5 | Data model and scoped IAM. Search indexes omit price and sales fields. search: Query on the two index ARNs. create-hold: GetItem on Inventory, PutItem on Holds, UpdateItem on DailyUsage. list-holds: Query on Holds. No Scan or Delete anywhere. The user-path Lambdas **re-verify the JWT** from a propagated header and refuse any other pharmacy. | `lambdas/*`, `infra/` |
 | L6 | Harness hooks: `before_invocation` (ApplyGuardrail on input), `after_tool_call` (ApplyGuardrail on the tool result) | `lambdas/hooks/*` |
 | L7 | Daily cap. The authoritative check is ONE DynamoDB transaction (Holds Put + DailyUsage conditional Update), so parallel or split requests can't pass it. The `before_tool_call` hook adds an early deny via a `Sessions` lookup. | `lambdas/create-hold`, `lambdas/hooks/tool-cap` |
-| L8 | Inline functions. `create_hold` pauses for a human Confirm. `list_holds` is inline so that it runs with the user's token. | `web/` |
-| L9 | Client-side ApplyGuardrail on the final output (`after_invocation` can't retract streamed text) | `web/` |
+| L8 | Inline functions. `create_hold` pauses for a human Confirm: the sanitizer stores it as pending and the UI's Confirm dialog answers it via `POST /confirm`. `list_holds` is inline so that it runs with the user's token (the sanitizer runs it without a dialog). | `lambdas/sanitizer/`, `web/components/HoldDialog.tsx` |
+| L9 | Output guardrail on each final assistant message (`after_invocation` can't retract streamed text). **Interface and mock only so far; the live check isn't built yet** (see Web UI below). | `web/lib/output-guard.ts` |
 
 ## Data model
 
@@ -175,3 +175,45 @@ browser ──Bearer <access token>──► API Gateway REST (Regional, Cognito
 **`hook_stopped`:** the session is revoked (`revoked = true`; hooks treat it as missing) and a new session is issued in a `session` event. This matters because an `after_tool_call` deny leaves the poisoned result in the harness history.
 
 **UI events (NDJSON):** `accepted`, `session`, `text`, `tool`, `hook`, `confirm`, `hold_result`, `done`, `error`. `accepted` is sent as soon as validation passes, so the stream opens within API Gateway's 29 s first-byte limit. Validation failures before that point return a real 4xx status. Logs record decisions and sizes, never tokens or message text.
+
+## Web UI (`web/`)
+
+A Next.js 16 app (App Router, React 19, TypeScript), kept as its own npm package. Widgets (dialog, fields, buttons, textarea) come from **UI SDK** (`@ui-sdk/react`, Vercel Labs, beta, pinned to `0.1.0-beta.20`). The chat state is a small hook of our own, not an AI chat SDK: the browser never talks to a model, only to the sanitizer, which already sends UI-shaped events.
+
+```
+browser ──Cognito SRP (rxgrid-web client)──► Cognito ──access token──┐
+browser ──POST /sessions, /chat, /confirm  + Authorization: Bearer ◄──┘
+          (body = exactly the allowlisted fields)          │
+          ◄── NDJSON UiEvents ─────────────────────────────┘
+          readNdjson ─► parseUiEvent ─► reduce() ─► React
+          final text ─► OutputGuard.check() (L9)
+```
+
+| Piece | File | What it does |
+|---|---|---|
+| Sign-in (L1) | `lib/auth.ts` | Amplify v6 Auth, `USER_SRP_AUTH` on the public `rxgrid-web` client (no secret; the password never leaves the browser). Handles the first-sign-in new password and TOTP steps. Tokens live in **sessionStorage**, not Amplify's default localStorage: they're gone when the tab closes. The pharmacy and role in the header are read from the access token **for display only** and are never sent. |
+| API client (L2) | `lib/client.ts` | Builds each body from exactly the fields the route accepts (`{sessionId, text}`, `{sessionId, toolUseId, approve}`), so the UI can't send `tools`, `model`, `systemPrompt` or `toolResult`. Bearer token only, `credentials: "omit"`. Maps the sanitizer's error line, or API Gateway's own 401/403 body, to `{status, code, message}`. |
+| Stream parsing | `lib/events.ts` | Splits the byte stream into NDJSON lines (handles chunks split mid-line or mid-character), and validates each event's shape. Unknown events and extra fields are dropped; a bad line becomes a visible `BAD_EVENT` error. `UiEvent` is a copy of the type in `lambdas/sanitizer/core.ts`: keep them in sync. |
+| Chat state | `lib/chat-state.ts`, `lib/use-rx-chat.ts` | A pure reducer from events to messages and parts (text, tool, hook, hold request, hold result, session restarted, error). The session id only ever comes from the server. A `confirm` event locks the input until the person answers. A `session` event with a new id (after `hook_stopped`) switches to it and raises a banner. `SESSION_INVALID` asks for a new conversation. |
+| Confirm dialog (L8) | `components/HoldDialog.tsx` | UI SDK `AlertDialog`, opened by the pending hold. It shows drug, salt and strength, batch, quantity, source pharmacy, schedule and the requesting pharmacy, and warns when an H1/X hold needs a pharmacist. Escape and outside presses are cancelled, so it closes only on Confirm or Decline. Either answer posts `/confirm` and streams the rest of the turn into the same thread. |
+| Denials | `components/MessageView.tsx` | Hook allows show as small chips; hook denies, policy refusals (`hold_result` with `ok: false`) and sanitizer refusals (`RESERVED_TEXT`, `TEXT_TOO_LONG`, `UNEXPECTED_FIELDS`, `HOLD_PENDING`, …) show as red blocks with their code, for stress-test screenshots. |
+| Output check (L9) | `lib/output-guard.ts` | See below. |
+| Headers | `next.config.ts` | CSP with `connect-src` limited to the app, the sanitizer origin and Cognito; `frame-ancestors 'none'`; HSTS; nosniff; no referrer. `script-src` still allows `'unsafe-inline'` because Next's bootstrap is inline (no nonces yet). |
+
+**Mock mode** (`NEXT_PUBLIC_RXGRID_MODE=mock`, the default): fake sign-in (pick one of four demo users) and a scripted client (`lib/mock-client.ts`) that emits the same events and error codes, and keeps the same session and pending-hold rules, as the real sanitizer. It needs no AWS. There is no model, Guardrail or Cedar behind it, so the UI shows a **MOCK MODE** badge, and mock screenshots must not be presented as stress-test results.
+
+### Layer 9: limits and the open decision
+
+Streamed text reaches the person before any final check, and the harness's `after_invocation` hook can't take it back. So the UI labels each assistant message *streaming · not yet checked* and, once the stream ends, passes the full text to `OutputGuard.check()`:
+
+- **passed**: the text stays, marked as checked.
+- **blocked**: the text is hidden and replaced with a notice that it was withdrawn. The person may already have read it; that gap is the documented limit of this layer.
+- **unchecked**: shown when no live guardrail is configured. The UI never claims a check that didn't run.
+
+The live check needs `bedrock:ApplyGuardrail` (source `OUTPUT`) somewhere with AWS credentials. The browser has none, and an identity pool just for this would add a new credential type. Options:
+
+1. **Sanitizer runs the check at the end of each turn (recommended).** It already holds the full text it streamed. It calls ApplyGuardrail on `rxgrid-input` (dosing topic and content filters) with `source: OUTPUT` and emits an `output_check` event. Cost: one IAM statement, `bedrock:ApplyGuardrail` on that one guardrail ARN, for the sanitizer role. No new resource, and a modified client can't skip the check.
+2. A `/check-output` route on the sanitizer. Same IAM, but it would run the guardrail on any text a signed-in person sends, which costs money per call and has to be rate-limited.
+3. A Next.js server route with its own role. This needs the app hosted on AWS compute with a role, which this project doesn't have yet.
+
+None of these is built. This needs the user's approval before any IAM or AWS change.

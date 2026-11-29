@@ -12,7 +12,7 @@ The job: find a medicine in partner pharmacies and place a hold request within l
 - ✅ Sanitizer adds the server-written `<rxgrid_session>` block (pharmacy_id, role from the verified token) on every `/chat` turn, refuses user text that mentions the tag, and `input-guard` checks the block against the `Sessions` row (`lambdas/shared/session-context.ts`, unit-tested). **Not deployed.**
 - 🟡 Hooks stack: `input-guard`, `tool-cap`, `result-guard` Lambdas + 2 CLASSIC guardrails. Written, unit-tested and synthesized (`RxGrid-Hooks`). **Not deployed.**
 - 🟡 Sanitizer API: REST + Cognito + streaming Lambda (`/sessions`, `/chat`, `/confirm`). Written, unit-tested and synthesized (`RxGrid-Sanitizer`). **Not deployed.** Takes the harness ARN from `RxGrid-Harness`.
-- ⬜ Next.js UI: chat + Confirm dialog + client-side output guardrail
+- 🟡 Next.js UI (`web/`): Cognito SRP sign-in, chat over the sanitizer's NDJSON, Confirm dialog, hook/refusal display, session-restart banner, mock mode for local runs. `npm run build` and 32 unit tests pass in `web/`. **Not run against a deployed sanitizer yet.** Layer 9 output guardrail is an interface plus a mock; the live check waits on an IAM decision (ARCHITECTURE.md, Web UI).
 - ⬜ Deploy (ask first: billable) → seed data (`npm run seed`) + test users (`npm run seed:users`)
 - ⬜ Post-deploy VERIFY items: DOCS-CHECK 22, 32, 34, 37
 - ⬜ End-to-end run: search → ambiguous ask → hold → Confirm → hold appears in `list_holds`
