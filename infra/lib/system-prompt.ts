@@ -7,9 +7,10 @@
  * the prompt, the Lambdas and Cedar never disagree.
  */
 import { LIMITS, MAX_SEARCH_RESULTS } from "../../lambdas/shared/schema.js";
+import { SESSION_CONTEXT_TAG } from "../../lambdas/shared/session-context.js";
 
-/** Tag of the server-written context block the sanitizer adds (see docs/ARCHITECTURE.md). */
-export const SESSION_CONTEXT_TAG = "rxgrid_session";
+/** Tag of the server-written context block the sanitizer adds (lambdas/shared/session-context.ts). */
+export { SESSION_CONTEXT_TAG };
 
 const L = LIMITS;
 

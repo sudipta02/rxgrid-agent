@@ -8,8 +8,9 @@
  * Rules:
  *   - Identity comes only from the verified Cognito access token. A session is usable only
  *     by the same sub, pharmacy and role that created it.
- *   - Requests are built from an ALLOWLIST: user text becomes one text block; nothing else
- *     the client sends is forwarded. Unknown body fields are rejected (400), so attempts to
+ *   - Requests are built from an ALLOWLIST: a server-written <rxgrid_session> block (from the
+ *     verified token) followed by the user's text as one text block; nothing else the client
+ *     sends is forwarded. User text that mentions the session tag is refused (400). Unknown body fields are rejected (400), so attempts to
  *     pass tools/skills/model/systemPrompt/toolResult are refused and logged, not ignored.
  *   - A toolResult is built ONLY here, from a User Gateway response, after a human Confirm
  *     (create_hold) or automatically (list_holds). Never from client input.
@@ -20,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { SESSION_TTL_SECONDS, type PendingHold, type SessionItem } from "../shared/schema.js";
 import { INLINE_TOOLS, isInlineTool } from "../shared/tools.js";
+import { mentionsSessionTag, sessionContextBlock } from "../shared/session-context.js";
 import type { Caller } from "../shared/caller.js";
 import type { HarnessContentBlock, HarnessEvent, HarnessMessage, InvokeHarness } from "./harness.js";
 import type { CallUserTool } from "./user-gateway.js";
@@ -114,11 +116,15 @@ export async function chat(deps: SanitizerDeps, authorization: string | undefine
   const text = typeof body.text === "string" ? body.text.trim() : "";
   if (!text) throw new ApiError(400, "EMPTY_TEXT", "Message text is required.");
   if (text.length > MAX_TEXT_CHARS) throw new ApiError(400, "TEXT_TOO_LONG", `Messages are limited to ${MAX_TEXT_CHARS} characters.`);
+  // Only the server writes the session block. Refused, not stripped, so the attempt is visible.
+  if (mentionsSessionTag(text)) throw new ApiError(400, "RESERVED_TEXT", "Messages can't contain the app's session marker.");
 
   const session = await loadOwnSession(deps, caller, sessionId);
   if (session.pending) throw new ApiError(409, "HOLD_PENDING", "Confirm or decline the pending hold first.");
   emit({ type: "accepted" });
-  await runTurns(deps, caller, token, sessionId, [{ role: "user", content: [{ text }] }], emit);
+  // Server block first, from the verified token (loadOwnSession has checked it matches the row).
+  const content = [{ text: sessionContextBlock(caller) }, { text }];
+  await runTurns(deps, caller, token, sessionId, [{ role: "user", content }], emit);
 }
 
 export async function confirm(deps: SanitizerDeps, authorization: string | undefined, raw: string | null, emit: Emit) {
