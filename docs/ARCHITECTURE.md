@@ -86,7 +86,7 @@ Synthesized, not deployed. CDK 2.278 has the L1 `CfnHarness` (`AWS::BedrockAgent
 | Setting | Value | Why |
 |---|---|---|
 | Name | `rxgrid_agent` | Letters, digits and underscores only, ≤ 40 chars |
-| Model | `au.anthropic.claude-sonnet-5-5`, `converse_stream`, 2,048 tokens per call | In ap-southeast-2 every Claude model is inference-profile-only. The AU profile routes only to ap-southeast-2 and ap-southeast-4. `converse_stream` needs no `bedrock-mantle` permissions. |
+| Model | OpenAI direct (`openAiModelConfig`): `gpt-6-luna` by default (`-c openAiModelId=<id>` overrides), `responses` format, 2,048 tokens per call, **no `apiBase`** | Bedrock models are unusable on this project (DOCS-CHECK 38–39). The key is the AgentCore Identity API key provider `rxgrid-openai`, created out of band. With no `apiBase` the harness sends the key only to OpenAI's default endpoint, and the sanitizer refuses per-call `model` overrides (L2). **Data flow:** prompts, the system prompt and tool results (seeded inventory data) leave AWS for OpenAI. Hooks, Guardrails, Cedar and IAM still run in ap-southeast-2. |
 | Inbound auth | `CUSTOM_JWT`: Cognito discovery URL, `allowedClients` = `rxgrid-web`, `rxgrid-stress-test` | The sanitizer forwards the person's access token (DOCS-CHECK 23). SigV4 callers are rejected. |
 | Tools | `agentcore_gateway` `rxgrid_search` → Agent Gateway (`outboundAuth.awsIam`); inline `create_hold`, `list_holds` | Inline schemas are generated from the User Gateway schemas (`INLINE_CREATE_HOLD`, `INLINE_LIST_HOLDS`), minus the backend-only `harness_session_id` |
 | `allowedTools` | `@rxgrid_search/rxgrid-search___search_inventory`, `@create_hold`, `@list_holds` | Exactly `ALLOWED_TOOLS`. A unit test pins the 64-char limit and the selector pattern. |
@@ -100,8 +100,9 @@ Synthesized, not deployed. CDK 2.278 has the L1 `CfnHarness` (`AWS::BedrockAgent
 
 | Statement | Actions | Resource |
 |---|---|---|
-| Model (profile) | `bedrock:InvokeModel`, `InvokeModelWithResponseStream` | `inference-profile/au.anthropic.claude-sonnet-5-5` in ap-southeast-2 |
-| Model (routed) | same | `foundation-model/anthropic.claude-sonnet-5-5` in ap-southeast-2 and ap-southeast-4, **only** with `bedrock:InferenceProfileArn` = that profile |
+| OpenAI key (vault) | `bedrock-agentcore:GetResourceApiKey` | `token-vault/default`, `workload-identity-directory/default`, `…/harness_rxgrid_agent-*`, and `token-vault/default/apikeycredentialprovider/rxgrid-openai` only |
+| OpenAI key (secret) | `secretsmanager:GetSecretValue` | `secret:bedrock-agentcore-identity!default/apikey/rxgrid-openai-*` only |
+| Bedrock models | none | The role has no `bedrock:InvokeModel*`; the harness can't call any Bedrock model |
 | Agent Gateway | `bedrock-agentcore:InvokeGateway` | Agent Gateway ARN only |
 | Hooks | `lambda:InvokeFunction` | The three hook ARNs only |
 | Own logs | `logs:CreateLogGroup`, `DescribeLogStreams`, `CreateLogStream`, `PutLogEvents`; `DescribeLogGroups` | `/aws/bedrock-agentcore/runtimes/*` in this project; `log-group:*` for the list action |

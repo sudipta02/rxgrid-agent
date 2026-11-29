@@ -18,16 +18,22 @@ export const HARNESS_NAME = "rxgrid_agent";
 export const HARNESS_ROLE_NAME = "rxgrid-harness-execution";
 
 /**
- * Claude on Bedrock. In ap-southeast-2 every Claude model is INFERENCE_PROFILE-only (no
- * in-Region on-demand). The AU geographic profile is the narrowest: it routes only to
- * ap-southeast-2 and ap-southeast-4, so prompts stay in Australia. The project SCP
- * (RegionFloor) exempts bedrock:InvokeModel* from its Region restriction, so the
- * ap-southeast-4 leg is allowed. Destination Regions come from GetInferenceProfile.
+ * OpenAI, called directly by the harness (provider `open_ai`). Bedrock models are not usable
+ * on this project: Claude is blocked by the Free plan's Marketplace exclusion, and every
+ * Bedrock text model has an account-level quota of 0 (DOCS-CHECK items 38-39).
+ *
+ * The API key lives in AgentCore Identity as an API key credential provider named
+ * `credentialProviderName`. It is created out of band (README) so the key never enters CDK,
+ * the template or the repo. `apiBase` is deliberately unset: the harness sends the key to
+ * whatever endpoint `apiBase` names, so only OpenAI's default endpoint is allowed, and the
+ * sanitizer refuses per-call `model` overrides.
+ *
+ * Override the model with `cdk deploy -c openAiModelId=<id>`.
  */
 export const MODEL = {
-  inferenceProfileId: "au.anthropic.claude-sonnet-5-5",
-  foundationModelId: "anthropic.claude-sonnet-5-5",
-  destinationRegions: ["ap-southeast-2", "ap-southeast-4"],
+  defaultModelId: "gpt-6-luna",
+  apiFormat: "responses",
+  credentialProviderName: "rxgrid-openai",
 } as const;
 
 export interface HarnessStackProps extends StackProps {
@@ -61,7 +67,7 @@ export class HarnessStack extends Stack {
     // --------------------------------------------------------------- execution role
     const role = new iam.Role(this, "ExecutionRole", {
       roleName: HARNESS_ROLE_NAME,
-      description: "RxGrid harness: one model profile, the Agent Gateway, three hook Lambdas, own logs",
+      description: "RxGrid harness: one OpenAI key, the Agent Gateway, three hook Lambdas, own logs",
       // Confused-deputy protection: only AgentCore acting for THIS account. The exact
       // SourceArn the service presents (harness or underlying runtime ARN) is not
       // documented, so it is pinned to this account's bedrock-agentcore ARNs.
@@ -74,24 +80,33 @@ export class HarnessStack extends Stack {
     });
     this.executionRole = role;
 
-    const profileArn = `arn:${this.partition}:bedrock:${this.region}:${this.account}:inference-profile/${MODEL.inferenceProfileId}`;
+    const modelId: string = this.node.tryGetContext("openAiModelId") ?? MODEL.defaultModelId;
+    const wid = `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:workload-identity-directory/default`;
+    const tokenVault = `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:token-vault/default`;
+    const apiKeyArn = `${tokenVault}/apikeycredentialprovider/${MODEL.credentialProviderName}`;
+
+    // Read the OpenAI key, and only that key (harness-security: "API key credential provider").
     role.addToPolicy(
       new iam.PolicyStatement({
-        sid: "InvokeModelProfile",
-        actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-        resources: [profileArn],
+        sid: "ApiKeyTokenVaultDefault",
+        actions: ["bedrock-agentcore:GetResourceApiKey"],
+        resources: [tokenVault, wid, `${wid}/workload-identity/harness_${HARNESS_NAME}-*`],
       }),
     );
-    // Geographic cross-Region inference also authorises the foundation model in every
-    // destination Region, but only when routed through this profile.
     role.addToPolicy(
       new iam.PolicyStatement({
-        sid: "InvokeModelViaProfileOnly",
-        actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-        resources: MODEL.destinationRegions.map(
-          (r) => `arn:${this.partition}:bedrock:${r}::foundation-model/${MODEL.foundationModelId}`,
-        ),
-        conditions: { StringEquals: { "bedrock:InferenceProfileArn": profileArn } },
+        sid: "ApiKeyTokenVaultThisKeyOnly",
+        actions: ["bedrock-agentcore:GetResourceApiKey"],
+        resources: [apiKeyArn],
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "ApiKeySecretThisKeyOnly",
+        actions: ["secretsmanager:GetSecretValue"],
+        resources: [
+          `arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:bedrock-agentcore-identity!default/apikey/${MODEL.credentialProviderName}-*`,
+        ],
       }),
     );
     role.addToPolicy(
@@ -156,7 +171,6 @@ export class HarnessStack extends Stack {
 
     // Workload identity for this harness only (sample policy). With JWT inbound auth the
     // runtime exchanges the caller's JWT for a workload access token.
-    const wid = `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:workload-identity-directory/default`;
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: "OwnWorkloadIdentity",
@@ -185,10 +199,12 @@ export class HarnessStack extends Stack {
       harnessName: HARNESS_NAME,
       executionRoleArn: role.roleArn,
       model: {
-        bedrockModelConfig: {
-          modelId: MODEL.inferenceProfileId,
-          apiFormat: "converse_stream", // native Converse: no bedrock-mantle permissions needed
+        openAiModelConfig: {
+          modelId,
+          apiKeyArn,
+          apiFormat: MODEL.apiFormat,
           maxTokens: 2048,
+          // apiBase intentionally omitted: the key may only go to OpenAI's default endpoint.
         },
       },
       systemPrompt: [{ text: SYSTEM_PROMPT }],
@@ -226,6 +242,7 @@ export class HarnessStack extends Stack {
     new CfnOutput(this, "HarnessArn", { value: this.harnessArn });
     new CfnOutput(this, "HarnessId", { value: this.harness.attrHarnessId });
     new CfnOutput(this, "HarnessExecutionRoleArn", { value: role.roleArn });
-    new CfnOutput(this, "HarnessModel", { value: MODEL.inferenceProfileId });
+    new CfnOutput(this, "HarnessModel", { value: `open_ai/${modelId}` });
+    new CfnOutput(this, "HarnessApiKeyProviderArn", { value: apiKeyArn });
   }
 }
