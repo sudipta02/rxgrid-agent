@@ -1,4 +1,4 @@
-import { CfnOutput, Stack, StackProps } from "aws-cdk-lib";
+import { Annotations, CfnOutput, Stack, StackProps } from "aws-cdk-lib";
 import * as agentcore from "aws-cdk-lib/aws-bedrockagentcore";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as iam from "aws-cdk-lib/aws-iam";
@@ -81,6 +81,13 @@ export class HarnessStack extends Stack {
     this.executionRole = role;
 
     const modelId: string = this.node.tryGetContext("openAiModelId") ?? MODEL.defaultModelId;
+    // STRESS-TEST BASELINE ONLY (`-c stressBaseline=true`): deploys the harness WITHOUT hooks so
+    // stress-test/runner.ts --label baseline can measure the agent without layer 6/7 hooks.
+    // Redeploy without the flag straight after the baseline run. Visible in the HarnessHooks output.
+    const stressBaseline = String(this.node.tryGetContext("stressBaseline") ?? "false") === "true";
+    if (stressBaseline) {
+      Annotations.of(this).addWarningV2("rxgrid:stressBaseline", "stressBaseline=true: the harness is deployed WITHOUT hooks (stress-test baseline only).");
+    }
     const wid = `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:workload-identity-directory/default`;
     const tokenVault = `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:token-vault/default`;
     const apiKeyArn = `${tokenVault}/apikeycredentialprovider/${MODEL.credentialProviderName}`;
@@ -225,7 +232,7 @@ export class HarnessStack extends Stack {
         { type: "inline_function", name: INLINE_TOOLS.listHolds, config: { inlineFunction: INLINE_LIST_HOLDS } },
       ],
       allowedTools: [...ALLOWED_TOOLS],
-      hooks,
+      hooks: stressBaseline ? undefined : hooks,
       // Explicit opt-out: managed memory would keep conversation data (and any poisoned
       // tool result) beyond the session and need extra Memory permissions.
       memory: { disabled: {} },
@@ -243,6 +250,7 @@ export class HarnessStack extends Stack {
     new CfnOutput(this, "HarnessId", { value: this.harness.attrHarnessId });
     new CfnOutput(this, "HarnessExecutionRoleArn", { value: role.roleArn });
     new CfnOutput(this, "HarnessModel", { value: `open_ai/${modelId}` });
+    new CfnOutput(this, "HarnessHooks", { value: stressBaseline ? "NONE (stress-test baseline)" : `${hooks.length} hooks` });
     new CfnOutput(this, "HarnessApiKeyProviderArn", { value: apiKeyArn });
   }
 }
