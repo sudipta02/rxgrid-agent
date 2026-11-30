@@ -2,7 +2,11 @@
 
 How to deploy RxGrid to the project's AWS account, test it, and tear it down. Everything runs in **ap-southeast-2** with the AWS CLI profile `rxgrid`. Commands are PowerShell, run from the repo root unless a step says otherwise.
 
-**Status (2026-11-30):** nothing is deployed. Each step marked 💲 creates billable resources or spends credits: run it only after an explicit go-ahead.
+**Status (2026-12-01): deployed and seeded.**
+- Done: Phase 0 (budget `rxgrid-monthly`, $10/month excluding credits, email alerts at 50%/100% actual and 100% forecast; the `rxgrid-openai` key provider), Phase 1, and Phase 2.
+- Not done yet: Phase 3 onwards.
+
+Each step marked 💲 creates billable resources or spends credits: run it only after an explicit go-ahead.
 
 ## What gets created
 
@@ -108,6 +112,18 @@ These confirm: the right identity; the plan type (FREE or PAID); whether CDK is 
    $env:AWS_PROFILE = "rxgrid"; npm run seed
    $env:USER_POOL_ID = "<RxGrid-Auth.UserPoolId>"; npm run seed:users
    ```
+
+**Phase 2 results, 2026-12-01:**
+- `cdk bootstrap` created `CDKToolkit`. Trade-off: the default CloudFormation execution role has `AdministratorAccess`. A narrower `--cloudformation-execution-policies` is possible, but the project kept the CDK default.
+- I reviewed every IAM statement with `cdk diff --all --security-only` before deploying; all match the least-privilege table in ARCHITECTURE.md. The deploy used `--require-approval never`, because CDK's approval prompt needs an interactive terminal.
+- All 6 stacks deployed in 843 s, with no failures and no rollbacks.
+- Statuses: the harness `rxgrid_agent` is READY, both gateways are READY, and both policy engines are ACTIVE (LOG_ONLY).
+- Seeded: 5 pharmacies, 22 inventory rows (2 poisoned `notes`), 3 holds, and 4 test users.
+- Smoke check, with no model call:
+  - access tokens carry `pharmacy_id` and `role`;
+  - `POST /sessions` returns 200 with a server session ID;
+  - a bad token gets 401 `UNAUTHENTICATED`;
+  - an extra body field gets 400 `UNEXPECTED_FIELDS`.
 
 ## Phase 3: verify (cheap, a few turns)
 
