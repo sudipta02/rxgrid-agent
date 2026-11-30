@@ -13,7 +13,7 @@ The job: find a medicine in partner pharmacies and place a hold request within l
 - 🟡 Hooks stack: `input-guard`, `tool-cap`, `result-guard` Lambdas + 2 CLASSIC guardrails. Written, unit-tested and synthesized (`RxGrid-Hooks`). **Not deployed.**
 - 🟡 Sanitizer API: REST + Cognito + streaming Lambda (`/sessions`, `/chat`, `/confirm`). Written, unit-tested and synthesized (`RxGrid-Sanitizer`). **Not deployed.** Takes the harness ARN from `RxGrid-Harness`.
 - 🟡 Next.js UI (`web/`): Cognito SRP sign-in, chat over the sanitizer's NDJSON, Confirm dialog, hook/refusal display, session-restart banner, mock mode for local runs. `npm run build` and 35 unit tests pass in `web/`. **Not run against a deployed sanitizer yet.** Layer 9: the sanitizer checks each reply's streamed text with ApplyGuardrail (OUTPUT) and sends an `output_check` verdict that the UI applies (unit-tested and synthesized; **not deployed**).
-- ⬜ Deploy (ask first: billable) → seed data (`npm run seed`) + test users (`npm run seed:users`)
+- ⬜ Deploy (ask first: billable) → seed data (`npm run seed`) + test users (`npm run seed:users`). Runbook and cost estimate (≈ $2.30 of AWS credits for the planned usage): `docs/DEPLOY.md`
 - ⬜ Post-deploy VERIFY items: DOCS-CHECK 22, 32, 34, 37
 - ⬜ End-to-end run: search → ambiguous ask → hold → Confirm → hold appears in `list_holds`
 

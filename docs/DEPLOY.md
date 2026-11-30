@@ -1,0 +1,141 @@
+# Deploy plan
+
+How to deploy RxGrid to the project's AWS account, test it, and tear it down. Everything runs in **ap-southeast-2** with the AWS CLI profile `rxgrid`. Commands are PowerShell, run from the repo root unless a step says otherwise.
+
+**Status (2026-11-30):** nothing is deployed. Each step marked 💲 creates billable resources or spends credits: run it only after an explicit go-ahead.
+
+## What gets created
+
+| Stack | Resources | Charged when |
+|---|---|---|
+| `RxGrid-Data` | 5 DynamoDB tables, on-demand, one Region, no backups | per read/write; storage is a few KB |
+| `RxGrid-Auth` | Cognito user pool (Essentials), 2 app clients, 2 groups, pre-token Lambda | per monthly active user, beyond the free 10,000 |
+| `RxGrid-Tools` | 3 tool Lambdas, Agent + User AgentCore Gateways, 2 Cedar policy engines (6 policies, LOG_ONLY) | per gateway call and per authorization; tool indexing ≈ $0.0006/month |
+| `RxGrid-Hooks` | 3 hook Lambdas, 2 Bedrock guardrails (CLASSIC) with pinned versions | per 1,000-character text unit checked |
+| `RxGrid-Harness` | AgentCore harness (OpenAI `gpt-6-luna`) and its execution role | per second of microVM CPU and memory while a session runs |
+| `RxGrid-Sanitizer` | REST API (throttled to 5 req/s, burst 10), Cognito authorizer, streaming Lambda | per request and Lambda second |
+
+Nothing here has an hourly charge: no NAT gateways, no provisioned capacity, no instances. Idle, the stacks cost cents per month (log storage, gateway tool index).
+
+The CDK bootstrap stack (`CDKToolkit`), if missing, adds an S3 bucket for Lambda bundles, an empty ECR repository and deploy roles.
+
+## Cost estimate
+
+Script: computed, not estimated by hand. Prices are from the public pricing pages read on 2026-11-30. Where a page shows no Sydney price, the US East price is used with a **30% markup**.
+
+| Item | Price used | Assumption per agent turn |
+|---|---|---|
+| Harness (AgentCore Runtime v2 microVM) | $0.1276 / vCPU-hour, $0.0169 / GB-hour, per second; idle is billed | 15 vCPU-seconds of active CPU (CPU scales to zero while waiting on OpenAI); 2 GB held for 5 minutes |
+| Guardrails (content filters, denied topics) | $0.15 per 1,000 text units, per policy; 1 unit = 1,000 characters | input 1 unit × 2 policies, tool result 5 units × 1, output 2 units × 2 |
+| Gateway | $0.005 per 1,000 calls | 3 calls |
+| Policy (Cedar) | $0.000025 per authorization | 3 authorizations |
+| Identity (API key reads) | $0.010 per 1,000 requests | 4 requests |
+| API Gateway REST | $3.50 per million | 2 requests |
+| Lambda, DynamoDB, CloudWatch Logs | standard on-demand rates | sanitizer 512 MB × 30 s; 7 smaller invocations; ~200 KB of logs |
+| Cognito | free up to 10,000 MAU | 4 test users |
+
+| Scenario | AWS credits |
+|---|---|
+| Planned: deploy + both stress-test runs (~170 turns) + ~130 manual/debug turns, one month idle | **≈ $2.30** (≈ $0.007 per turn) |
+| 10× that volume (3,000 turns) | **≈ $22**, about a fifth of the $100 credits |
+
+The harness and the guardrails are most of it. Two assumptions are the least certain: the harness microVM's size, and how long an idle session is kept, because the pricing page doesn't say.
+
+**OpenAI is separate:** every turn calls `gpt-6-luna` on your OpenAI account, roughly 300–3,000 calls for the scenarios above, billed by OpenAI and not covered by AWS credits.
+
+## Phase 0: before deploying (you)
+
+1. **Sign in to AWS.** The CLI session for `rxgrid` has expired.
+   ```powershell
+   aws login --profile rxgrid
+   ```
+2. **Confirm the Region:** ap-southeast-2, in AWS Settings → View all projects → Overview → Additional Info → Region.
+3. **Set a budget alert.** On the Free plan, usage is paid from credits. A budget that counts credits would show ≈ $0 and never alert, so set it to **exclude credits**. Easiest is the Billing console: Budgets → Create budget → Cost budget, $10/month, untick "Credits" in the advanced options, and add alerts at 50% and 100% actual and 100% forecasted, sent to your email. Or with the CLI (Budgets lives in us-east-1; if the project SCP denies the call, use the console):
+   ```powershell
+   $acct = aws sts get-caller-identity --profile rxgrid --query Account --output text
+   aws budgets create-budget --profile rxgrid --region us-east-1 --account-id $acct `
+     --budget '{\"BudgetName\":\"rxgrid-monthly\",\"BudgetLimit\":{\"Amount\":\"10\",\"Unit\":\"USD\"},\"TimeUnit\":\"MONTHLY\",\"BudgetType\":\"COST\",\"CostTypes\":{\"IncludeCredit\":false,\"IncludeRefund\":false}}' `
+     --notifications-with-subscribers '[{\"Notification\":{\"NotificationType\":\"ACTUAL\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":50,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"<your email>\"}]},{\"Notification\":{\"NotificationType\":\"FORECASTED\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":100,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"<your email>\"}]}]'
+   ```
+   Budget alerts are checked about once a day, so they catch drift, not a runaway hour.
+4. **Create the OpenAI key credential provider `rxgrid-openai`** in AgentCore Identity. The key must never go into CDK, the repo or chat. Use the AgentCore console (Identity → add an API key credential provider named exactly `rxgrid-openai`). Or with the CLI, reading the key from `.env` without printing it:
+   ```powershell
+   $key = ((Get-Content .env | Where-Object { $_ -like 'OPENAI_API_KEY=*' }) -split '=', 2)[1]
+   aws bedrock-agentcore-control create-api-key-credential-provider --profile rxgrid --region ap-southeast-2 --name rxgrid-openai --api-key $key --query credentialProviderArn --output text
+   Remove-Variable key
+   ```
+   The CLI flags above follow the AgentCore Identity API; check them with `aws bedrock-agentcore-control create-api-key-credential-provider help` first. On the OpenAI side, a **project key with a monthly spend limit** keeps the model cost bounded too.
+
+## Phase 1: pre-flight checks (read-only, free)
+
+```powershell
+$env:AWS_PROFILE = "rxgrid"; $env:AWS_REGION = "ap-southeast-2"
+aws sts get-caller-identity
+aws freetier get-account-plan-state
+aws cloudformation describe-stacks --stack-name CDKToolkit --query "Stacks[0].StackStatus"
+aws bedrock-agentcore-control list-api-key-credential-providers
+npm test; cd infra; npx cdk synth -q; npx cdk diff; cd ..
+```
+These confirm: the right identity; the plan type (FREE or PAID); whether CDK is bootstrapped; that `rxgrid-openai` exists; that tests pass; and what the deploy would change.
+
+## Phase 2: deploy 💲
+
+1. **Bootstrap**, only if `CDKToolkit` is missing:
+   ```powershell
+   cd infra; npx cdk bootstrap "aws://$(aws sts get-caller-identity --query Account --output text)/ap-southeast-2"; cd ..
+   ```
+2. **Deploy every stack.** CDK orders them: Data → Auth → Tools → Hooks → Harness → Sanitizer.
+   ```powershell
+   cd infra; npx cdk deploy --all --require-approval broadening -c allowedOrigins=http://localhost:3000 --outputs-file ..\cdk-outputs.json; cd ..
+   ```
+   `broadening` stops to show every IAM and security-group change before applying it. Read them: each role should be scoped as in `docs/ARCHITECTURE.md`. `cdk-outputs.json` holds the URLs and IDs used below. It's account-specific and git-ignored.
+3. **Seed the data and the test users:**
+   ```powershell
+   $env:AWS_PROFILE = "rxgrid"; npm run seed
+   $env:USER_POOL_ID = "<RxGrid-Auth.UserPoolId>"; npm run seed:users
+   ```
+
+## Phase 3: verify (cheap, a few turns)
+
+1. **The open DOCS-CHECK items:**
+   - **22:** the model-facing name of the Gateway search tool, from a `hookEvent` or the harness logs.
+   - **32:** the harness starts and logs without the permissions we left out.
+   - **34:** the principal id in a Cedar LOG_ONLY trace matches the Agent Gateway permit.
+   - **37:** the `aws:SourceArn` used when assuming the execution role; the runtime log-group name; that invoking without a `qualifier` works; and that the two text blocks reach `before_invocation` intact.
+
+   Record the findings in DOCS-CHECK and log any real failure in `docs/BREAKS.md`.
+2. **Find the Cedar decision log group,** for `CEDAR_LOG_GROUPS` in the stress test.
+3. **End-to-end run in the UI:** put the live values in `web/.env.local` (`NEXT_PUBLIC_RXGRID_MODE=live`, the sanitizer URL, the user pool ID and the `rxgrid-web` client ID), then `cd web; npm run dev`. Sign in as a test user and go through: search → ambiguous name asks which one → hold → Confirm → `list_holds` shows it. Take the **live** screenshots for the submission here.
+
+## Phase 4: Cedar to ENFORCE
+
+After the LOG_ONLY traces show the intended allow/deny decisions, switch both engines to ENFORCE. That's a separate, reviewed change to `infra/lib/tools-stack.ts`. Add a context flag at the same time, so the stress-test baseline can still deploy with LOG_ONLY.
+
+## Phase 5: stress test 💲 (OpenAI + AWS credits)
+
+Follow `stress-test/README.md`:
+- the layered run;
+- the baseline run: `cdk deploy RxGrid-Harness -c stressBaseline=true`, run it, then redeploy without the flag;
+- then `npm run stress:report`.
+
+Commit `results-*.json` and `results.md`.
+
+## Watching cost
+
+- About 24 hours after deploying, look at Cost Explorer by service, excluding credits. Expect cents.
+- From the CLI (Cost Explorer reads are global; the end date is exclusive):
+  ```powershell
+  aws ce get-cost-and-usage --profile rxgrid --time-period Start=2026-12-01,End=2026-12-02 --granularity DAILY --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE --filter '{\"Not\":{\"Dimensions\":{\"Key\":\"RECORD_TYPE\",\"Values\":[\"Credit\",\"Refund\"]}}}'
+  ```
+- If anything suddenly returns Access Denied after working before, check AWS Settings → Billing first: a project hitting its credits or spend limit can be paused.
+
+## Teardown (after judging)
+
+```powershell
+cd infra; npx cdk destroy --all; cd ..
+aws bedrock-agentcore-control delete-api-key-credential-provider --profile rxgrid --region ap-southeast-2 --name rxgrid-openai
+```
+- Tables, log groups and the user pool use `RemovalPolicy.DESTROY`, so `cdk destroy` removes them along with their data.
+- The bootstrap stack can stay (pennies), or be deleted in CloudFormation after emptying its S3 bucket.
+- Revoke the OpenAI key on OpenAI's side too.
+- Delete `cdk-outputs.json` and `web/.env.local` locally.
