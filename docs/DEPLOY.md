@@ -78,6 +78,20 @@ npm test; cd infra; npx cdk synth -q; npx cdk diff; cd ..
 ```
 These confirm: the right identity; the plan type (FREE or PAID); whether CDK is bootstrapped; that `rxgrid-openai` exists; that tests pass; and what the deploy would change.
 
+**Results, 2026-12-01:**
+
+| Check | Result |
+|---|---|
+| Identity and Region | project account, ap-southeast-2 |
+| Plan | FREE, ACTIVE; $99.99 credits left; plan expires 2027-05-22 |
+| CDK bootstrap | **missing**: `CDKToolkit` doesn't exist (Phase 2 step 1 is needed) |
+| RxGrid stacks | none |
+| `rxgrid-openai` key provider | **missing**: Phase 0 step 4 is still to do |
+| SCP access | AgentCore gateways, policy engines and harnesses, Bedrock guardrails, and Budgets (us-east-1) all answer list calls. No budgets exist yet. |
+| Key-provider CLI | `create-api-key-credential-provider` takes `--name` and `--api-key`, as used above |
+| Tests | 111 passed |
+| `cdk diff --all` | 6 stacks, all new. It compares templates, because the account isn't bootstrapped yet. |
+
 ## Phase 2: deploy 💲
 
 1. **Bootstrap**, only if `CDKToolkit` is missing:
