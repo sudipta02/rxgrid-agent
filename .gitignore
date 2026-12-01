@@ -9,3 +9,4 @@ cdk.out/
 .claude/settings.local.json
 stress-test/raw/
 stress-test/.test-users.json
+cdk-outputs.json

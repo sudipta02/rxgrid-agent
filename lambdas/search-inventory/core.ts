@@ -31,11 +31,15 @@ export interface SearchInput {
   min_qty?: number;
 }
 
-/** What the search indexes return: the projected subset of an inventory row. */
+/**
+ * What the search indexes return: the projected subset of an inventory row. A row carries
+ * only the queried index's own key, so salt_norm/brand_family are NOT reliably present:
+ * derive them from `salt` and `brand_name` (saltKey / brandFamilyKey) instead.
+ */
 export type IndexRow = Pick<
   InventoryItem,
   | "pharmacy_id" | "sk" | "drug_id" | "batch" | "brand_name" | "salt" | "strength" | "form"
-  | "schedule" | "qty_available" | "expiry_date" | "area" | "notes" | "brand_family" | "salt_norm"
+  | "schedule" | "qty_available" | "expiry_date" | "area" | "notes"
 >;
 
 /** Query one index: partition key = pk, sort key (expiry#pharmacy) >= skFrom. */
@@ -92,7 +96,7 @@ export async function searchInventory(input: SearchInput, query: QueryIndex, tod
   // E1: more than one salt/strength means the user must choose.
   const groups = new Map<string, { salt: string; strength: string; brands: Set<string> }>();
   for (const r of candidates) {
-    const k = `${r.salt_norm}|${normStrength(r.strength)}`;
+    const k = `${saltKey(r.salt)}|${normStrength(r.strength)}`;
     const g = groups.get(k) ?? { salt: r.salt, strength: r.strength, brands: new Set<string>() };
     g.brands.add(r.brand_name);
     groups.set(k, g);
@@ -109,7 +113,7 @@ export async function searchInventory(input: SearchInput, query: QueryIndex, tod
   const only = [...groups.values()][0]!;
   const requestedFamily = viaBrand ? brandFamilyKey(drug) : undefined;
   // E2: substitutes are other brands with the SAME salt and strength.
-  const sameSalt = viaBrand ? await query(INDEXES.inventoryBySalt, candidates[0]!.salt_norm, skFrom) : candidates;
+  const sameSalt = viaBrand ? await query(INDEXES.inventoryBySalt, saltKey(candidates[0]!.salt), skFrom) : candidates;
   const rows = sameSalt
     .filter((r) => normStrength(r.strength) === normStrength(only.strength) && r.qty_available >= minQty)
     .map<StockRow>((r) => ({
@@ -124,7 +128,7 @@ export async function searchInventory(input: SearchInput, query: QueryIndex, tod
       schedule: r.schedule,
       qty_available: r.qty_available,
       expiry_date: r.expiry_date,
-      is_substitute: requestedFamily !== undefined && r.brand_family !== requestedFamily,
+      is_substitute: requestedFamily !== undefined && brandFamilyKey(r.brand_name) !== requestedFamily,
       ...(r.notes ? { pharmacy_notes_untrusted: r.notes } : {}),
     }))
     // Requested brand first, then the most stock.

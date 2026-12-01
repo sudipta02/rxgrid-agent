@@ -9,7 +9,7 @@
  *   SANITIZER_URL      RxGrid-Sanitizer API URL (https://…/prod)
  *   STRESS_CLIENT_ID   RxGrid-Auth.StressTestClientId (USER_PASSWORD_AUTH client)
  *   AWS_REGION         default ap-southeast-2
- *   CEDAR_LOG_GROUPS   optional, comma-separated log groups with gateway policy decisions
+ *   CEDAR_LOG_GROUPS   optional, comma-separated log groups with gateway policy spans (aws/spans)
  *   CEDAR_LOG_DELAY_S  optional, seconds to wait for log delivery before fetching (default 60)
  *   AWS_PROFILE        e.g. rxgrid, for the CloudWatch read only
  * Test users: stress-test/.test-users.json, written by seed/seed-users.ts (git-ignored).
@@ -46,7 +46,7 @@ export interface CaseResult {
     run: number;
     shownText: string;
     window: { start: string; end: string };
-    cedar?: { allow: number; deny: number; unknown: number };
+    cedar?: { allow: number; deny: number; logOnly: number; unknown: number };
   })[];
 }
 
