@@ -158,7 +158,7 @@ These confirm: the right identity; the plan type (FREE or PAID); whether CDK is 
   - `RxGrid-Tools` twice: the search fix, then trace delivery.
   - `RxGrid-Hooks`, `RxGrid-Harness`, `RxGrid-Sanitizer`, with `-c sanitizerIntegrationTimeoutSeconds=29` until the quota is raised.
   - No IAM changes.
-- **UI walkthrough** (`web/.env.local`, `ph001_staff`): ambiguous name → asks which product; choice → stock table; hold → Confirm dialog → "Hold placed"; `list_holds` shows it; a dosing question is refused and the session rotates. Screenshots are in `docs/screenshots/live-0*.jpg`. One test hold was created: 20 × Glycomet 500 from PH-005 for PH-001.
+- **UI walkthrough** (`web/.env.local`, `ph001_staff`): ambiguous name → asks which product; choice → stock table; hold → Confirm dialog → "Hold placed"; `list_holds` shows it; a dosing question is refused and the session rotates. Screenshots are in `docs/screenshots/live-0*.jpg` (00, 01 and 04 retaken after the Markdown rendering fix, PR #3). One test hold was created: 20 × Glycomet 500 from PH-005 for PH-001.
 - **Still to do:**
   - When the quota case is approved, redeploy `RxGrid-Sanitizer` without the `=29` flag (default 260 s) and re-test a long turn.
   - In a later Hooks deploy, delete the one-deploy LEGACY export block in `hooks-stack.ts`.
