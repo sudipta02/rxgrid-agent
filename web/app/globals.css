@@ -92,3 +92,24 @@ body {
 
 .rx-signin { max-width: 380px; margin: 10vh auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; background: var(--rx-surface); border: 1px solid var(--rx-border); border-radius: 12px; }
 .rx-signin h1 { margin: 0; color: var(--rx-accent); }
+
+/* Agent replies rendered as Markdown (components/Markdown.tsx). Colours come from the theme vars. */
+.rx-md { overflow-wrap: anywhere; }
+.rx-md > :first-child { margin-top: 0; }
+.rx-md > :last-child { margin-bottom: 0; }
+.rx-md p, .rx-md ul, .rx-md ol { margin: 0 0 8px; }
+.rx-md ul, .rx-md ol { padding-left: 22px; }
+.rx-md li + li { margin-top: 2px; }
+.rx-md h1, .rx-md h2, .rx-md h3, .rx-md h4 { margin: 10px 0 6px; font-size: 1em; }
+.rx-md code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.88em; padding: 1px 4px; border-radius: 4px; background: var(--rx-bg); }
+.rx-md pre { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: var(--rx-bg); overflow-x: auto; white-space: pre-wrap; }
+.rx-md pre code { padding: 0; background: none; }
+.rx-md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--rx-border); color: var(--rx-muted); }
+.rx-md hr { border: 0; border-top: 1px solid var(--rx-border); margin: 8px 0; }
+.rx-md-link { text-decoration: underline dotted; }
+.rx-md-table-wrap { max-width: 100%; overflow-x: auto; margin: 0 0 8px; border: 1px solid var(--rx-border); border-radius: 8px; }
+.rx-md table { border-collapse: collapse; width: 100%; font-size: 0.88em; }
+.rx-md th, .rx-md td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--rx-border); overflow-wrap: normal; }
+.rx-md th { background: var(--rx-bg); color: var(--rx-muted); font-weight: 600; white-space: nowrap; }
+.rx-md tbody tr:last-child td { border-bottom: 0; }
+.rx-md tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--rx-bg) 50%, transparent); }

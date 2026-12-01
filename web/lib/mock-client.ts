@@ -197,7 +197,12 @@ export function mockClient(user: MockUser, opts: { delayMs?: number } = {}): San
     yield* searchTool(signal);
     if (!wantsHold) {
       yield* say(
-        `${d.brand} ${d.strength} (${d.salt}) is in stock at:\n\n- ${SOURCES[d.source]} (${d.source}): 140 units, expires 2027-08\n- Old Town Chemists (PH-004): 60 units, expires 2027-03\n\nWant me to request a hold?`,
+        // Shaped like the live model's replies: bold name plus a GFM pipe table.
+        `**${d.brand} ${d.strength}** (${d.salt}) is in stock at:\n\n` +
+          `| Pharmacy | ID | Salt | Strength | Qty | Expiry |\n|---|---|---|---|---|---|\n` +
+          `| ${SOURCES[d.source]} | ${d.source} | ${d.salt} | ${d.strength} | 140 | 2027-08 |\n` +
+          `| Old Town Chemists | PH-004 | ${d.salt} | ${d.strength} | 60 | 2027-03 |\n\n` +
+          `Stock expiring within 30 days is excluded. Want me to request a hold?`,
         signal,
       );
       yield { type: "done", stopReason: "end_turn" };
