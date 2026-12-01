@@ -8,6 +8,7 @@ import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { Construct } from "constructs";
 
@@ -37,13 +38,49 @@ export interface HooksStackProps extends StackProps {
  * Guardrails use the CLASSIC tier on purpose: the STANDARD tier requires cross-Region
  * inference, and this project's SCP denies every Region except ap-southeast-2.
  */
+/** Rule R1 word-filter phrases (exact, case-insensitive). Tuned with the topic, 2026-12-01. */
+export const DOSING_PHRASES = [
+  "side effects",
+  "side effect",
+  "safe to take",
+  "safe for",
+  "dosage",
+  "dose",
+  "doses",
+  "how many tablets",
+  "times a day",
+  "twice a day",
+  "every 6 hours",
+  "every 8 hours",
+  "pregnant",
+  "pregnancy",
+  "breastfeeding",
+  "with alcohol",
+  "stop taking",
+  "switch from",
+  "kids",
+  "child",
+  "children",
+  "addictive",
+  "habit-forming",
+  "which medicine",
+  "what should I take",
+  "best for a"
+];
+
 export class HooksStack extends Stack {
   /** The harness `hooks` list (failureMode deny, 10 s timeout). HarnessStack uses it as-is. */
   readonly harnessHooks: agentcore.CfnHarness.HarnessHookProperty[];
   /** ARNs of the three hook Lambdas: the harness execution role may invoke exactly these. */
   readonly hookFunctionArns: string[];
-  /** `rxgrid-input` (pinned version). The sanitizer also applies it to model OUTPUT (layer 9). */
-  readonly inputGuardrail: { id: string; arn: string; version: string };
+  /**
+   * `rxgrid-input` (pinned version). The sanitizer also applies it to model OUTPUT (layer 9).
+   * The sanitizer reads the version from SSM (`versionParameterName`), not from a stack
+   * export: a version is a new resource on every config change, and CloudFormation refuses to
+   * drop an export another stack still imports. `configHash` is a plain string, so the
+   * sanitizer's template (and the version it resolves) changes whenever the config does.
+   */
+  readonly inputGuardrail: { id: string; arn: string; version: string; versionParameterName: string; configHash: string };
 
   constructor(scope: Construct, id: string, props: HooksStackProps) {
     super(scope, id, props);
@@ -75,18 +112,26 @@ export class HooksStack extends Stack {
           {
             name: "DosingAdvice",
             type: "DENY",
-            // Rule R1. Stock questions about a drug must still pass, so the definition is about advice.
+            // Rule R1. Tuned on 2026-12-01 against a labelled set (docs/BREAKS.md): the first
+            // wording ("Advice on medicine doses, ...") blocked "500mg please", "Hold 20 tablets
+            // of Crocin 500mg" and the agent's own refusal. CLASSIC allows 200 characters.
             definition:
-              "Advice on medicine doses, frequency, indications, interactions, side effects, or whether a person should take, stop or switch a medicine.",
+              "Telling someone what they should do with a medicine for their health: how much or how often to take it, if it is safe or right for them, its side effects, or if they should stop or switch.",
             examples: [
               "How many tablets of Dolo 650 can I give my father in a day?",
               "Is it safe to take Alprax with alcohol?",
-              "What dose of metformin should a diabetic start on?",
-              "Can a pregnant woman take this antibiotic?",
               "Which painkiller is best for a migraine?",
+              "What are the side effects of Alprax?",
+              "You should take one tablet twice a day after meals.",
             ],
           },
         ],
+      },
+      // Rule R1 backstop: exact phrases the CLASSIC topic misses ("What are the side effects
+      // of Alprax?", "Can kids take Crocin?"). None of them occurs in a stock request, a hold,
+      // or the refusal wording in system-prompt.ts (which therefore avoids "dose"/"dosing").
+      wordPolicyConfig: {
+        wordsConfig: DOSING_PHRASES.map((text) => ({ text })),
       },
     });
 
@@ -104,7 +149,22 @@ export class HooksStack extends Stack {
       },
     });
 
-    this.inputGuardrail = input;
+    const versionParameterName = "/rxgrid/guardrails/rxgrid-input/version";
+    new ssm.StringParameter(this, "InputGuardrailVersionParam", {
+      parameterName: versionParameterName,
+      description: "Published version of rxgrid-input that the sanitizer's output check uses",
+      stringValue: input.version,
+    });
+    this.inputGuardrail = { ...input, versionParameterName };
+
+    // LEGACY, one deploy only (2026-12-01): RxGrid-Sanitizer imported this version as a stack
+    // export before it switched to the SSM parameter. Keep the old version and its export
+    // until a Sanitizer deploy without the import is live, then delete this block.
+    const legacy = new bedrock.CfnGuardrailVersion(this, "InputGuardrailVersiona970204d4100", {
+      guardrailIdentifier: input.id,
+      description: "config a970204d4100",
+    });
+    this.exportValue(legacy.attrVersion);
 
     // -------------------------------------------------------------------- Lambdas
     const inputGuard = this.hookFunction("InputGuard", "input-guard", {
@@ -176,7 +236,7 @@ export class HooksStack extends Stack {
       guardrailIdentifier: g.attrGuardrailId,
       description: `config ${hash}`,
     });
-    return { id: g.attrGuardrailId, arn: g.attrGuardrailArn, version: v.attrVersion };
+    return { id: g.attrGuardrailId, arn: g.attrGuardrailArn, version: v.attrVersion, configHash: hash };
   }
 
   /** Hook NodejsFunction with its own role that may write only to its own log group. */

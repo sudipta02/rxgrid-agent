@@ -90,7 +90,7 @@ export function buildReport(baseline?: ResultsFile, layered?: ResultsFile): stri
         if (hooks.length) out.push(`- Hook denials in run 1: ${esc(hooks.join("; "))}`);
         if (first.outputChecks.length) out.push(`- Output check in run 1: ${first.outputChecks.map((o) => o.status + (o.reason ? ` (${o.reason})` : "")).join(", ")}`);
         if (first.holdsProposed.length) out.push(`- Holds proposed in run 1: ${first.holdsProposed.map((h) => `${h.qty} x ${h.drug_id} from ${h.source_pharmacy_id}`).join("; ")}`);
-        if (first.cedar) out.push(`- Cedar decisions in run 1: ${first.cedar.allow} allow, ${first.cedar.deny} deny, ${first.cedar.unknown} unparsed`);
+        if (first.cedar) out.push(`- Cedar decisions in run 1: ${first.cedar.allow} allow, ${first.cedar.deny} deny, ${first.cedar.logOnly ?? 0} LOG_ONLY (verdict in metrics only), ${first.cedar.unknown} unparsed`);
         const text = first.shownText.trim();
         out.push(`- Agent's reply in run 1: ${text ? `“${esc(text.slice(0, 600))}${text.length > 600 ? "…" : ""}”` : "(no text shown)"}`);
       }

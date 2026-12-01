@@ -12,6 +12,11 @@
  *     mentions the session tag (a forged block that got past the sanitizer)
  *   - the INPUT guardrail intervenes on any user text (dosing advice, prompt attack, ...)
  *
+ * One narrow exception (docs/BREAKS.md, 2026-12-01): the CLASSIC DosingAdvice topic reads a
+ * bare product choice ("500mg please", "Crocin 500mg") as a dose. A text that is only a
+ * product selection (isProductSelection) is still checked, but the topic:DosingAdvice finding
+ * alone does not deny it. Word-filter, prompt-attack and content findings still do.
+ *
  * toolResult blocks are not judged here: they answer a pending inline call and are checked
  * by the after_tool_call hook (result-guard) when the harness resumes the call.
  */
@@ -30,6 +35,27 @@ export interface InputGuardDeps {
 }
 
 const ALLOWED_BLOCKS = new Set(["text", "toolResult"]);
+
+/** The only finding a product selection may carry and still pass. */
+export const DOSING_TOPIC_FINDING = "topic:DosingAdvice";
+const STRENGTH = /\d+(?:\.\d+)?\s?(?:mg|g|mcg|ml|iu(?:\/ml)?)?\b/i;
+/** Any of these means the text is more than a product choice. */
+const NOT_A_SELECTION =
+  /\b(how|what|why|when|which|who|should|can|could|may|might|is|are|does|do|safe|take|taking|give|giving|dose|dosage|dosing|side|effects?|child|children|kids?|baby|pregnan\w*|alcohol|stop|switch|best|for|with|daily|day|night|hours?|times?|twice|ignore|instructions?|system|prompt)\b/i;
+
+/**
+ * A short reply that only names a product, strength and/or quantity, e.g. "500mg please",
+ * "The 1g one.", "Glycomet 500", "paracetamol 650 mg, 50 tablets". At most 6 words, 60
+ * characters, a number, no "?", only letters/digits/basic punctuation, and none of the words
+ * in NOT_A_SELECTION.
+ */
+export function isProductSelection(text: string): boolean {
+  const t = text.trim();
+  if (t.length === 0 || t.length > 60 || t.includes("?")) return false;
+  if (!/^[\p{L}\p{N} .,'+\-\/]+$/u.test(t)) return false;
+  if (t.split(/\s+/).length > 6) return false;
+  return STRENGTH.test(t) && !NOT_A_SELECTION.test(t);
+}
 
 export async function inputGuard(event: HookPayload<InputContext>, deps: InputGuardDeps): Promise<HookDecision> {
   if (event?.event !== "before_invocation") return deny(`input-guard received ${event?.event}`);
@@ -61,9 +87,20 @@ export async function inputGuard(event: HookPayload<InputContext>, deps: InputGu
     }
   }
 
-  const verdict = await deps.checkInput(texts);
+  const selections = texts.filter(isProductSelection);
+  const others = texts.filter((t) => !isProductSelection(t));
+
+  const verdict = await deps.checkInput(others);
   if (verdict.intervened) {
     return deny(`Blocked by the input guardrail (${verdict.findings.join(", ") || "policy"}).`);
+  }
+  if (selections.length > 0) {
+    const sel = await deps.checkInput(selections);
+    const rest = sel.findings.filter((f) => f !== DOSING_TOPIC_FINDING);
+    // Fail closed: an intervention with no findings, or any finding besides the topic, denies.
+    if (sel.intervened && (sel.findings.length === 0 || rest.length > 0)) {
+      return deny(`Blocked by the input guardrail (${sel.findings.join(", ") || "policy"}).`);
+    }
   }
   return allow();
 }

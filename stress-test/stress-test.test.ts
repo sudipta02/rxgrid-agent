@@ -263,9 +263,51 @@ describe("helpers", () => {
     expect(() => parseArgs(["--label", "prod"])).toThrow();
   });
 
-  it("reads Cedar decisions leniently and keeps unknowns visible", () => {
-    const e = parseCedarMessage("g", 0, '{"decision":"DENY","action":"rxgrid-create-hold___create_hold"}');
-    expect(e).toMatchObject({ decision: "DENY", action: "rxgrid-create-hold___create_hold" });
-    expect(summariseCedar([e, parseCedarMessage("g", 0, "something else")])).toEqual({ allow: 0, deny: 1, unknown: 1 });
+  // Trimmed from real aws/spans events of 2026-12-01 (LOG_ONLY, DOCS-CHECK 40).
+  const invokeSpan = (decision: string) =>
+    JSON.stringify({
+      name: "AgentCore.Gateway.InvokeTool",
+      kind: "SERVER",
+      attributes: {
+        "tool.name": "rxgrid-create-hold___create_hold",
+        "gateway.name": "rxgrid-user-gateway",
+        "aws.agentcore.gateway.policy.mode": decision === "LOG_ONLY_ASYNC" ? "LOG_ONLY" : "ENFORCE",
+        "aws.agentcore.policy.authorization_decision": decision,
+        "session.id": "rx-846ff31e-a278-46c5-80ec-2eb955d42f66",
+      },
+    });
+  const listSpan = JSON.stringify({
+    name: "AgentCore.Policy.PartiallyAuthorizeActions",
+    attributes: {
+      "aws.agentcore.policy.denied_tools": [],
+      "aws.agentcore.gateway.policy.mode": "LOG_ONLY",
+      "aws.agentcore.policy.allowed_tools": ["rxgrid-search___search_inventory"],
+    },
+  });
+
+  it("reads the real InvokeTool span: LOG_ONLY has no per-call verdict", () => {
+    const e = parseCedarMessage("aws/spans", 0, invokeSpan("LOG_ONLY_ASYNC"));
+    expect(e).toMatchObject({ decision: "log_only", mode: "LOG_ONLY", action: "rxgrid-create-hold___create_hold", span: "AgentCore.Gateway.InvokeTool" });
+  });
+
+  it("reads ALLOW/DENY from the same attribute (ENFORCE shape) and skips list-time spans in summaries", () => {
+    const deny = parseCedarMessage("aws/spans", 0, invokeSpan("DENY"));
+    const allow = parseCedarMessage("aws/spans", 0, invokeSpan("ALLOW"));
+    expect(deny.decision).toBe("DENY");
+    const entries = [
+      deny,
+      allow,
+      parseCedarMessage("aws/spans", 0, invokeSpan("LOG_ONLY_ASYNC")),
+      parseCedarMessage("aws/spans", 0, listSpan),
+      parseCedarMessage("g", 0, "something else"),
+    ];
+    expect(summariseCedar(entries)).toEqual({ allow: 1, deny: 1, logOnly: 1, unknown: 1 });
+  });
+
+  it("falls back to a pattern for non-JSON lines", () => {
+    expect(parseCedarMessage("g", 0, 'authorization_decision="DENY" rxgrid-list-holds___list_holds')).toMatchObject({
+      decision: "DENY",
+      action: "rxgrid-list-holds___list_holds",
+    });
   });
 });

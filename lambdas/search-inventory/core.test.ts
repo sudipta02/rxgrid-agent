@@ -6,10 +6,14 @@ import { INDEXES, SEARCH_PROJECTION, SENSITIVE_INVENTORY_ATTRS, MAX_SEARCH_RESUL
 const today = new Date("2026-11-23T00:00:00Z");
 const inventory = buildInventory(today);
 
-/** Emulates the GSIs: key condition + INCLUDE projection (sensitive attributes stripped). */
+/**
+ * Emulates the GSIs: key condition + INCLUDE projection (sensitive attributes stripped).
+ * Like DynamoDB, a row carries the table keys and only the QUERIED index's keys: a
+ * ByBrandFamily row has no salt_norm and a BySalt row has no brand_family (BREAKS 2026-12-01).
+ */
 const fakeQuery: QueryIndex = async (index, pk, skFrom) => {
   const pkAttr = index === INDEXES.inventoryBySalt ? "salt_norm" : "brand_family";
-  const keep = new Set<string>([...SEARCH_PROJECTION, "pharmacy_id", "sk", "salt_norm", "brand_family", "expiry_pharmacy"]);
+  const keep = new Set<string>([...SEARCH_PROJECTION, "pharmacy_id", "sk", pkAttr, "expiry_pharmacy"]);
   return inventory
     .filter((i) => i[pkAttr] === pk && i.expiry_pharmacy >= skFrom)
     .map((i) => Object.fromEntries(Object.entries(i).filter(([k]) => keep.has(k))) as unknown as IndexRow);

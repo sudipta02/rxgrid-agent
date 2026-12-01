@@ -37,7 +37,7 @@ Prerequisites: the stacks are deployed, `npm run seed` and `npm run seed:users` 
 $env:SANITIZER_URL = "<RxGrid-Sanitizer API URL>"
 $env:STRESS_CLIENT_ID = "<RxGrid-Auth StressTestClientId>"
 $env:AWS_PROFILE = "rxgrid"
-$env:CEDAR_LOG_GROUPS = "<gateway policy log group(s), comma-separated>"   # optional; VERIFY after deploy
+$env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40); in LOG_ONLY they show "LOG_ONLY" without a per-call verdict
 ```
 
 1. Check the plan, which sends nothing: `npm run stress -- --dry-run`

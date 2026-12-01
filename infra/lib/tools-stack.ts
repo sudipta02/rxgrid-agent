@@ -196,6 +196,31 @@ export class ToolsStack extends Stack {
       [TARGETS.createHold, TARGETS.listHolds],
     );
 
+    // ------------------------------------------------------------- Cedar decision traces
+    // AgentCore Policy writes no decision log: a LOG_ONLY/ENFORCE decision is a span
+    // (aws.agentcore.policy.authorization_decision, determining_policies, ...) once the
+    // gateway delivers TRACES to X-Ray, landing in the `aws/spans` log group because the
+    // project has CloudWatch Transaction Search on (an account-level setting, enabled
+    // 2026-12-01; see docs/DEPLOY.md Phase 3). The stress test reads them from there.
+    const tracesToXray = new logs.CfnDeliveryDestination(this, "GatewayTracesDestination", {
+      name: "rxgrid-gateway-traces",
+      deliveryDestinationType: "XRAY",
+    });
+    for (const [name, gw] of [
+      ["AgentGateway", this.agentGateway],
+      ["UserGateway", this.userGateway],
+    ] as const) {
+      const source = new logs.CfnDeliverySource(this, `${name}TracesSource`, {
+        name: `rxgrid-${name === "AgentGateway" ? "agent" : "user"}-gateway-traces`,
+        logType: "TRACES",
+        resourceArn: gw.gatewayArn,
+      });
+      new logs.CfnDelivery(this, `${name}TracesDelivery`, {
+        deliverySourceName: source.ref,
+        deliveryDestinationArn: tracesToXray.attrArn,
+      }).addDependency(source);
+    }
+
     // ---------------------------------------------------------------------- Outputs
     for (const [name, gw] of [
       ["AgentGateway", this.agentGateway],

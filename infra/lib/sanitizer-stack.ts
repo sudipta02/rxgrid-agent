@@ -7,6 +7,7 @@ import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { Construct } from "constructs";
 
@@ -28,7 +29,7 @@ export interface SanitizerStackProps extends StackProps {
    * Guardrail applied to the agent's streamed text with source OUTPUT (layer 9): `rxgrid-input`
    * from HooksStack, whose dosing topic and content filters also have output settings.
    */
-  outputGuardrail: { id: string; arn: string; version: string };
+  outputGuardrail: { id: string; arn: string; versionParameterName: string; configHash: string };
 }
 
 /**
@@ -38,7 +39,11 @@ export interface SanitizerStackProps extends StackProps {
  *     POST /sessions, POST /chat, POST /confirm  (NDJSON responses)
  *
  * REST (not HTTP API) because agent turns can outlast the HTTP API's 30 s limit; REST
- * response streaming allows up to 15 min (5 min idle on Regional endpoints).
+ * response streaming allows up to 15 min (5 min idle on Regional endpoints). BUT the
+ * integration timeout still caps the WHOLE streamed response (default 29 s, seen live on
+ * 2026-12-01, docs/BREAKS.md). Raising it needs the account quota L-E5AE38E3 ("Maximum
+ * integration timeout in milliseconds") above the value set here, or the deploy fails.
+ * Override with -c sanitizerIntegrationTimeoutSeconds=<n> (e.g. 29 before the quota is raised).
  *
  * The Lambda calls the harness and the User Gateway with the person's own bearer token,
  * so its role needs nothing but the Sessions table. The harness ARN comes from HarnessStack.
@@ -113,7 +118,9 @@ export class SanitizerStack extends Stack {
         CREATE_HOLD_TOOL: props.createHoldTool,
         LIST_HOLDS_TOOL: props.listHoldsTool,
         OUTPUT_GUARDRAIL_ID: props.outputGuardrail.id,
-        OUTPUT_GUARDRAIL_VERSION: props.outputGuardrail.version,
+        // Resolved from SSM at deploy time; the hash makes every guardrail change redeploy this.
+        OUTPUT_GUARDRAIL_VERSION: ssm.StringParameter.valueForStringParameter(this, props.outputGuardrail.versionParameterName),
+        OUTPUT_GUARDRAIL_CONFIG: props.outputGuardrail.configHash,
         ALLOWED_ORIGINS: allowedOrigins.join(","),
       },
       bundling: { format: OutputFormat.ESM, minify: true, sourceMap: false, target: "node22" },
@@ -150,7 +157,15 @@ export class SanitizerStack extends Stack {
       authorizationType: apigw.AuthorizationType.COGNITO,
       authorizationScopes: ["aws.cognito.signin.user.admin"],
     };
-    const integration = new apigw.LambdaIntegration(fn, { responseTransferMode: apigw.ResponseTransferMode.STREAM });
+    // Above the Lambda's 4-minute timeout, so the Lambda (not API Gateway) ends a runaway turn.
+    const timeoutSeconds = Number(this.node.tryGetContext("sanitizerIntegrationTimeoutSeconds") ?? 260);
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 900) {
+      throw new Error("sanitizerIntegrationTimeoutSeconds must be an integer from 1 to 900.");
+    }
+    const integration = new apigw.LambdaIntegration(fn, {
+      responseTransferMode: apigw.ResponseTransferMode.STREAM,
+      timeout: Duration.seconds(timeoutSeconds),
+    });
     for (const route of ["sessions", "chat", "confirm"]) {
       this.api.root.addResource(route).addMethod("POST", integration, methodOptions);
     }
