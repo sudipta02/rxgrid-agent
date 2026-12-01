@@ -1,11 +1,14 @@
 "use client";
 import type { ChatMessage, Part } from "@/lib/chat-state";
 import { ERROR_HINTS, holdResultText, holdRows, toolLabel } from "./format";
+import { SafeMarkdown } from "./Markdown";
 
-function PartView({ part }: { part: Part }) {
+function PartView({ part, markdown = false }: { part: Part; markdown?: boolean }) {
   switch (part.type) {
     case "text":
-      return <p className="rx-text">{part.text}</p>;
+      // Agent replies are Markdown (bold, lists, GFM tables), rendered without raw HTML.
+      // The person's own messages stay plain text, exactly as typed.
+      return markdown ? <SafeMarkdown text={part.text} /> : <p className="rx-text">{part.text}</p>;
     case "tool": {
       const t = toolLabel(part.name);
       return <div className={`rx-chip ${t.expected ? "" : "rx-chip-deny"}`}>tool: {t.label}</div>;
@@ -93,7 +96,7 @@ export function MessageView({ m }: { m: ChatMessage }) {
     <div className="rx-msg rx-msg-agent">
       {m.parts.length === 0 && <span className="rx-typing">Working…</span>}
       {m.parts.map((p, i) =>
-        blocked && p.type === "text" ? null : <PartView key={i} part={p} />,
+        blocked && p.type === "text" ? null : <PartView key={i} part={p} markdown />,
       )}
       {blocked && (
         <div className="rx-block rx-block-deny" role="alert">

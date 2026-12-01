@@ -22,6 +22,6 @@ the sanitizer's CORS list (`-c allowedOrigins=...`; `http://localhost:3000` is t
 ## Checks
 
 ```
-npm test          # vitest: NDJSON parsing, chat reducer, client body allowlist, mock flows
+npm test          # vitest: NDJSON parsing, chat reducer, client body allowlist, mock flows, safe Markdown
 npm run build
 ```
