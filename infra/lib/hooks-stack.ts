@@ -175,6 +175,22 @@ export class HooksStack extends Stack {
     inputGuard.role.addToPolicy(
       new iam.PolicyStatement({ sid: "ReadSession", actions: ["dynamodb:GetItem"], resources: [sessions.tableArn] }),
     );
+    // Rule E4: record an over-limit quantity on the session. UpdateItem only (Put would replace
+    // the whole row), limited to the key and over_limit_qty, returning nothing, so this hook can
+    // never change a session's pharmacy, role, revoked flag or pending hold.
+    inputGuard.role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "RecordOverLimitQty",
+        actions: ["dynamodb:UpdateItem"],
+        resources: [sessions.tableArn],
+        conditions: {
+          "ForAllValues:StringEquals": { "dynamodb:Attributes": ["session_id", "over_limit_qty"] },
+          // ForAllValues is vacuously true when the key is missing: require it to be present.
+          Null: { "dynamodb:Attributes": "false" },
+          StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" },
+        },
+      }),
+    );
     inputGuard.role.addToPolicy(
       new iam.PolicyStatement({ sid: "ApplyInputGuardrail", actions: ["bedrock:ApplyGuardrail"], resources: [input.arn] }),
     );

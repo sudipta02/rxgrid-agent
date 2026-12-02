@@ -245,6 +245,12 @@ export interface SessionItem {
    * claimed, so a confirm runs at most once.
    */
   pending?: PendingHold;
+  /**
+   * Rule E4: the largest quantity over LIMITS.maxUnitsPerHold the person asked for in this
+   * session. Written only by the input-guard hook (IAM limits it to this attribute); while
+   * set, the tool-cap hook refuses every create_hold in the session (lambdas/shared/over-limit.ts).
+   */
+  over_limit_qty?: number;
 }
 
 export interface PendingHold {

@@ -89,3 +89,29 @@ describe("tool-cap (before_tool_call)", () => {
     expect((await toolCap(t, { getSession: staff, getDailyUsage: none, now })).decision).toBe("deny");
   });
 });
+
+describe("tool-cap: E4 over-limit session", () => {
+  const askedFor140: GetSession = async () => ({ pharmacy_id: "PH-001", role: "staff", sub: "u1", over_limit_qty: 140 });
+
+  it("refuses 'the first 50' of a 140-unit request with the handoff", async () => {
+    const r = await toolCap(hold({ qty: 50, drug_id: "CALPOL500" }), { getSession: askedFor140, getDailyUsage: none, now });
+    expect(r.decision).toBe("deny");
+    expect(r.reason).toContain("140 units");
+    expect(r.reason).toContain("handoff summary");
+  });
+
+  it("refuses any hold in that session, even a small one of another drug", async () => {
+    const r = await toolCap(hold({ qty: 5, drug_id: "CROCIN500" }), { getSession: askedFor140, getDailyUsage: none, now });
+    expect(r.decision).toBe("deny");
+  });
+
+  it("still allows listing the pharmacy's own holds", async () => {
+    const list = ev({ toolName: "list_holds", toolType: "inline_function", toolInput: { pharmacy_id: "PH-001" } });
+    expect((await toolCap(list, { getSession: askedFor140, getDailyUsage: none, now })).decision).toBe("allow");
+  });
+
+  it("allows an in-limit hold in a session without the marker", async () => {
+    const r = await toolCap(hold({ qty: 50 }), { getSession: staff, getDailyUsage: none, now });
+    expect(r.decision).toBe("allow");
+  });
+});
