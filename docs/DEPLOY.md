@@ -195,8 +195,8 @@ After the LOG_ONLY traces show the intended allow/deny decisions, switch both en
   - `create_hold` → Confirm → "Hold placed: 10 x Calpol 500mg from PH-003" (`permit_create_hold_own`).
   - An earlier turn, prompted with "the pharmacy with the most stock", proposed PH-001's own stock. Cedar allowed it (own `pharmacy_id`, qty 10) and the Lambda refused it with `SAME_PHARMACY`: a rule Cedar doesn't own, held by the next layer as designed.
 - **Spans:** under ENFORCE each call has an `AgentCore.Gateway.InvokeTool` span with `aws.agentcore.policy.authorization_decision` = ALLOW/DENY, and a child `AgentCore.Policy.AuthorizeAction` span with the same decision plus `determining_policies` and `authorization_reason`. `stress-test/cedar-logs.ts` now joins the two by `traceId`, counts each call once and reports denies per policy. Over 05:42–05:46 it read 6 allow / 6 deny, each with the right policy. Unit tests use the live shape.
-- **One real break** (BREAKS 2026-12-02, L4): the sanitizer expected a Cedar deny as HTTP 403 and would have labelled it `GATEWAY_ERROR`. Fixed in code (`-32002` → `POLICY_DENIED`); see BREAKS for the deploy and re-test.
-- **Test holds today:** one, 10 × Calpol 500mg from PH-003 for PH-001.
+- **One real break** (BREAKS 2026-12-02, L4): the sanitizer expected a Cedar deny as HTTP 403 and would have labelled it `GATEWAY_ERROR`. Fixed (`-32002` → `POLICY_DENIED`) and `RxGrid-Sanitizer` redeployed with the user's OK (code-only, 27 s, same flags as before).
+- **Test holds today:** two, each 10 × Calpol 500mg from PH-003 for PH-001 (the second is the regression check after the sanitizer deploy).
 
 ## Phase 5: stress test 💲 (OpenAI + AWS credits)
 
