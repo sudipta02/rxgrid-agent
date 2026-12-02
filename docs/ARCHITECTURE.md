@@ -26,6 +26,12 @@ USER PATH (the signed-in person's Cognito access token)
 
 The model can't reach `create_hold` or `list_holds` without a person's token, which only the UI backend holds. The token never appears in a tool schema.
 
+## Diagram
+
+![RxGrid architecture: the two paths and the nine enforcement layers](architecture.svg)
+
+`docs/architecture.svg` is the source; `docs/architecture.png` is a 2× render of it for Builder Center (Edge headless: `msedge --headless=new --force-device-scale-factor=2 --window-size=1420,1000 --screenshot=architecture.png architecture.svg`).
+
 ## Enforcement layers
 
 | Layer | What | Where |
