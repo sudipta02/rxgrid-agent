@@ -68,11 +68,11 @@ Draft ready to paste: `docs/BUILDER-CENTER.md` (one section per item below, with
 ## 7. Original, previously unpublished agent [REQ]
 
 - ✅ Built from scratch for this hackathon
-- ⬜ Don't publish the Builder Center project or the public repo anywhere else before submitting
+- ✅ Not published anywhere else before submitting (submitted 2026-12-02)
 
 ## Final pre-submit pass
 
-- ⬜ Every **[REQ]** section above is fully ✅
+- ✅ Every **[REQ]** section above is fully ✅ (2026-12-02; only the optional demo video is open)
 - ✅ Open the repo in a signed-out browser: it's public and the LICENSE shows (checked 2026-12-02: "Public" badge, MIT license)
 - ✅ The Builder Center project links to the repo and shows at least one screenshot (you confirmed, 2026-12-02)
 - ⬜ Decide whether to keep or tear down the AWS resources after judging, to control cost
