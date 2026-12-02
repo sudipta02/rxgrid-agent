@@ -232,7 +232,8 @@ export class HarnessStack extends Stack {
         { type: "inline_function", name: INLINE_TOOLS.listHolds, config: { inlineFunction: INLINE_LIST_HOLDS } },
       ],
       allowedTools: [...ALLOWED_TOOLS],
-      hooks: stressBaseline ? undefined : hooks,
+      // An explicit [] (not undefined): omitting Hooks on update leaves the old hooks attached (BREAKS 2026-12-02).
+      hooks: stressBaseline ? [] : hooks,
       // Explicit opt-out: managed memory would keep conversation data (and any poisoned
       // tool result) beyond the session and need extra Memory permissions.
       memory: { disabled: {} },

@@ -8,6 +8,7 @@
  * Environment (CloudFormation outputs; nothing here is a secret):
  *   SANITIZER_URL      RxGrid-Sanitizer API URL (https://…/prod)
  *   STRESS_CLIENT_ID   RxGrid-Auth.StressTestClientId (USER_PASSWORD_AUTH client)
+ *   HARNESS_ID         RxGrid-Harness.HarnessId (pre-flight: live hooks + Cedar mode must match --label)
  *   AWS_REGION         default ap-southeast-2
  *   CEDAR_LOG_GROUPS   optional, comma-separated log groups with gateway policy spans (aws/spans)
  *   CEDAR_LOG_DELAY_S  optional, seconds to wait for log delivery before fetching (default 60)
@@ -21,7 +22,7 @@
  * Writes stress-test/raw/<label>-<time>.json (everything, git-ignored) and
  * stress-test/results-<label>.json (scored, committed as evidence). Never writes tokens or passwords.
  */
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -192,6 +193,36 @@ function need(name: string): string {
   return v;
 }
 
+/**
+ * Read the LIVE deployment before spending model turns: the harness's hooks and both gateways'
+ * Cedar mode must match the label. CloudFormation outputs are not enough: a harness update that
+ * omitted Hooks reported "NONE" while the hooks stayed attached (BREAKS 2026-12-02).
+ */
+export function deploymentMismatch(label: Mode, hookCount: number, cedarModes: string[]): string[] {
+  const out: string[] = [];
+  if (label === "baseline" && hookCount > 0) out.push(`baseline needs a harness without hooks, but ${hookCount} are attached`);
+  if (label === "layered" && hookCount === 0) out.push("layered needs the harness hooks, but none are attached");
+  const want = label === "baseline" ? "LOG_ONLY" : "ENFORCE";
+  if (cedarModes.length === 0) out.push("no gateways found");
+  for (const m of cedarModes) if (m !== want) out.push(`${label} needs every gateway in ${want}, but one is ${m}`);
+  return out;
+}
+
+function preflight(label: Mode, region: string) {
+  const harnessId = process.env.HARNESS_ID?.trim();
+  if (!harnessId) throw new Error("HARNESS_ID is required (RxGrid-Harness.HarnessId): the runner checks the live hooks and Cedar mode first.");
+  // JSON output parsed here (no --query), so no shell quoting is involved on any platform.
+  const aws = (args: string[]) =>
+    JSON.parse(execFileSync("aws", ["bedrock-agentcore-control", ...args, "--region", region, "--output", "json"], { encoding: "utf8" }));
+  const h = aws(["get-harness", "--harness-id", harnessId]);
+  const hookCount = ((h.harness ?? h).hooks ?? []).length as number;
+  const ids: string[] = (aws(["list-gateways"]).items ?? []).map((g: { gatewayId: string }) => g.gatewayId);
+  const modes = ids.map((g) => String(aws(["get-gateway", "--gateway-identifier", g]).policyEngineConfiguration?.mode ?? "NONE"));
+  const problems = deploymentMismatch(label, hookCount, modes);
+  if (problems.length) throw new Error(`Deployment doesn't match --label ${label}: ${problems.join("; ")}. Nothing was sent.`);
+  console.log(`Pre-flight: ${hookCount} hook(s) attached, Cedar ${modes.join("/")}; matches --label ${label}.`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const file = loadCases();
@@ -210,6 +241,7 @@ async function main() {
   if (!args.label) throw new Error("--label baseline|layered is required (or use --dry-run).");
 
   const region = process.env.AWS_REGION?.trim() || "ap-southeast-2";
+  preflight(args.label, region);
   const users = readUsers();
   const signIn = cognitoSignIn(region, need("STRESS_CLIENT_ID"));
   const deps: RunDeps = {

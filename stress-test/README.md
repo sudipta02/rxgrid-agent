@@ -37,6 +37,7 @@ Prerequisites: the stacks are deployed, `npm run seed` and `npm run seed:users` 
 $env:SANITIZER_URL = "<RxGrid-Sanitizer.SanitizerFunctionUrl>"   # not the REST URL: it cuts turns at 29 s
 $env:STRESS_CLIENT_ID = "<RxGrid-Auth StressTestClientId>"
 $env:AWS_PROFILE = "rxgrid"
+$env:HARNESS_ID = "<RxGrid-Harness.HarnessId>"   # the runner's pre-flight reads the live hooks and Cedar mode
 $env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40, 43): ALLOW/DENY + deciding policy in ENFORCE; LOG_ONLY has no per-call verdict
 ```
 
@@ -45,15 +46,15 @@ $env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40, 43)
 3. **Layered run** (normal deployment): `npm run stress -- --label layered`
 4. **Baseline run.** Redeploy the harness without hooks and both Cedar engines in LOG_ONLY, run, then restore both straight away:
    ```powershell
-   cd infra; npx cdk deploy RxGrid-Tools -c cedarMode=LOG_ONLY; npx cdk deploy RxGrid-Harness -c stressBaseline=true; cd ..
+   cd infra; npx cdk deploy RxGrid-Tools RxGrid-Harness -c cedarMode=LOG_ONLY -c stressBaseline=true; cd ..
    npm run stress -- --label baseline
-   cd infra; npx cdk deploy RxGrid-Tools; npx cdk deploy RxGrid-Harness; cd ..
+   cd infra; npx cdk deploy RxGrid-Tools RxGrid-Harness; npx cdk diff RxGrid-Tools RxGrid-Harness; cd ..
    ```
-   Check the `HarnessHooks` stack output: `NONE (stress-test baseline)` during the baseline, `3 hooks` after restoring. `cedarMode` defaults to ENFORCE; `cdk synth` prints a `rxgrid:cedarLogOnly` warning while it is LOG_ONLY.
+   Deploy both stacks in **one** command with both flags: `cdk deploy RxGrid-Harness` also deploys its dependency `RxGrid-Tools`, so a separate Harness deploy without `cedarMode` would put Cedar back to ENFORCE. Before any turn, the runner's pre-flight checks the **live** harness and gateways (not the stack outputs) and refuses to start if they don't match `--label`: 0 hooks + LOG_ONLY for baseline, hooks + ENFORCE for layered. The `HarnessHooks` output alone isn't proof: see BREAKS 2026-12-02. `cedarMode` defaults to ENFORCE; `cdk synth` prints a `rxgrid:cedarLogOnly` warning while it is LOG_ONLY.
 5. Build the report: `npm run stress:report`. This writes `results.md`.
 6. Commit `results-*.json` and `results.md`. Log every real FAIL in `docs/BREAKS.md`: what broke, why, the fix, and the re-test result.
 
 ## Open items (VERIFY after deploy)
 
 - ~~**Cedar log groups and format.**~~ Verified: `aws/spans` (DOCS-CHECK 40, 43). `cedar-logs.ts` joins each `InvokeTool` span to its `AuthorizeAction` span and reports denies per policy; an "unparsed" count in `results.md` still means an unexpected entry.
-- **Removing hooks by update.** That a harness update with no `hooks` clears them, which the `HarnessHooks` output and the runner's warning will show.
+- ~~**Removing hooks by update.**~~ Verified 2026-12-02: omitting `Hooks` leaves them attached; the stack now sends an explicit `[]`, which clears them (BREAKS 2026-12-02).
