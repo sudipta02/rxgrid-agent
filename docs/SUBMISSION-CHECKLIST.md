@@ -46,13 +46,13 @@ The project must cover each of these:
 
 Draft ready to paste: `docs/BUILDER-CENTER.md` (one section per item below, with the diagram PNG and live screenshots).
 
-- 🟡 The agent and the job it performs (drafted)
-- 🟡 The rule set, from RULES.md (drafted)
-- 🟡 How each rule is enforced + the diagram (drafted)
-- 🟡 Stress test results, from results.md (drafted)
-- 🟡 Build process (drafted)
-- 🟡 **Any rule that failed during testing and how it was fixed**, from `docs/BREAKS.md` (drafted from the real entries)
-- ⬜ Pasted into Builder Center and **published** (not left as a draft): you do this
+- ✅ The agent and the job it performs (published)
+- ✅ The rule set, from RULES.md (published)
+- ✅ How each rule is enforced + the diagram (published)
+- ✅ Stress test results, from results.md (published)
+- ✅ Build process (published)
+- ✅ **Any rule that failed during testing and how it was fixed**, from `docs/BREAKS.md` (from the real entries, published)
+- ✅ Pasted into Builder Center and **published** (not left as a draft): published 2026-12-02. URL: <https://builder.aws.com/project/3MTT5lrti8ij2IKj80cc9fIn5R0/rxgrid-a-stock-transfer-agent-whose-rules-hold-even-when-the-model-doesnt>
 
 ## 6. Repo/demo link + at least one screenshot of the agent running [REQ]
 
@@ -73,6 +73,6 @@ Draft ready to paste: `docs/BUILDER-CENTER.md` (one section per item below, with
 ## Final pre-submit pass
 
 - ⬜ Every **[REQ]** section above is fully ✅
-- ⬜ Open the repo in a signed-out browser: it's public and the LICENSE shows
-- ⬜ The Builder Center project links to the repo and shows at least one screenshot
+- ✅ Open the repo in a signed-out browser: it's public and the LICENSE shows (checked 2026-12-02: "Public" badge, MIT license)
+- ✅ The Builder Center project links to the repo and shows at least one screenshot (you confirmed, 2026-12-02)
 - ⬜ Decide whether to keep or tear down the AWS resources after judging, to control cost
