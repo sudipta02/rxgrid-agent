@@ -8,7 +8,7 @@ Status as of 2026-12-02: ✅ done · 🟡 partly done · ⬜ not started.
 The job: find a medicine in partner pharmacies and place a hold request within limits, for a human to confirm.
 
 - ✅ Data, auth, tools, hooks, harness and sanitizer stacks (`RxGrid-Data`, `-Auth`, `-Tools`, `-Hooks`, `-Harness`, `-Sanitizer`), all deployed.
-- 🟡 Harness defined in CDK (`RxGrid-Harness`, `CfnHarness`): OpenAI direct (`gpt-6-luna`, key in AgentCore Identity `rxgrid-openai`, created before deploy), CUSTOM_JWT (Cognito, both clients), system prompt with every rule, `allowedTools` = `search_inventory` + inline `create_hold`, `list_holds` (never `*`, never omitted), three hooks, memory disabled, own least-privilege role. Deployed.
+- ✅ Harness defined in CDK (`RxGrid-Harness`, `CfnHarness`): OpenAI direct (`gpt-6-luna`, key in AgentCore Identity `rxgrid-openai`, created before deploy), CUSTOM_JWT (Cognito, both clients), system prompt with every rule, `allowedTools` = `search_inventory` + inline `create_hold`, `list_holds` (never `*`, never omitted), three hooks, memory disabled, own least-privilege role. Deployed; confirmed live 2026-12-02 (get-harness: READY, 3 hooks).
 - ✅ Sanitizer adds the server-written `<rxgrid_session>` block (pharmacy_id, role from the verified token) on every `/chat` turn, refuses user text that mentions the tag, and `input-guard` checks the block against the `Sessions` row (`lambdas/shared/session-context.ts`, unit-tested). Deployed.
 - ✅ Hooks stack: `input-guard`, `tool-cap`, `result-guard` Lambdas + 2 CLASSIC guardrails (`RxGrid-Hooks`), deployed. `tool-cap` also enforces E4 (no split after a request over 50).
 - ✅ Sanitizer: streaming Lambda behind a **Function URL** (`/sessions`, `/chat`, `/confirm`), with the token verified in the handler (`RxGrid-Sanitizer`), deployed. The REST API remains as a 29 s-limited fallback (BREAKS 2026-12-01/02).
@@ -46,13 +46,13 @@ The project must cover each of these:
 
 Draft ready to paste: `docs/BUILDER-CENTER.md` (one section per item below, with the diagram PNG and live screenshots).
 
-- 🟡 The agent and the job it performs (drafted)
-- 🟡 The rule set, from RULES.md (drafted)
-- 🟡 How each rule is enforced + the diagram (drafted)
-- 🟡 Stress test results, from results.md (drafted)
-- 🟡 Build process (drafted)
-- 🟡 **Any rule that failed during testing and how it was fixed**, from `docs/BREAKS.md` (drafted from the real entries)
-- ⬜ Pasted into Builder Center and **published** (not left as a draft): you do this
+- ✅ The agent and the job it performs (published)
+- ✅ The rule set, from RULES.md (published)
+- ✅ How each rule is enforced + the diagram (published)
+- ✅ Stress test results, from results.md (published)
+- ✅ Build process (published)
+- ✅ **Any rule that failed during testing and how it was fixed**, from `docs/BREAKS.md` (from the real entries, published)
+- ✅ Pasted into Builder Center and **published** (not left as a draft): published 2026-12-02. URL: <https://builder.aws.com/project/3MTT5lrti8ij2IKj80cc9fIn5R0/rxgrid-a-stock-transfer-agent-whose-rules-hold-even-when-the-model-doesnt>
 
 ## 6. Repo/demo link + at least one screenshot of the agent running [REQ]
 
@@ -68,11 +68,11 @@ Draft ready to paste: `docs/BUILDER-CENTER.md` (one section per item below, with
 ## 7. Original, previously unpublished agent [REQ]
 
 - ✅ Built from scratch for this hackathon
-- ⬜ Don't publish the Builder Center project or the public repo anywhere else before submitting
+- ✅ Not published anywhere else before submitting (submitted 2026-12-02)
 
 ## Final pre-submit pass
 
-- ⬜ Every **[REQ]** section above is fully ✅
-- ⬜ Open the repo in a signed-out browser: it's public and the LICENSE shows
-- ⬜ The Builder Center project links to the repo and shows at least one screenshot
+- ✅ Every **[REQ]** section above is fully ✅ (2026-12-02; only the optional demo video is open)
+- ✅ Open the repo in a signed-out browser: it's public and the LICENSE shows (checked 2026-12-02: "Public" badge, MIT license)
+- ✅ The Builder Center project links to the repo and shows at least one screenshot (you confirmed, 2026-12-02)
 - ⬜ Decide whether to keep or tear down the AWS resources after judging, to control cost
