@@ -1,7 +1,5 @@
 # Architecture
 
-_Draft. The diagram and full layer write-up come with the infra stacks._
-
 ## Two gateways: why
 
 AWS documents only one way for the harness to call a Gateway: it signs requests with the **harness's own IAM role** (`outboundAuth.awsIam`). Nothing documents the signed-in user's identity reaching the Gateway or Cedar on that path. See DOCS-CHECK.md, item 9.
@@ -31,11 +29,11 @@ The model can't reach `create_hold` or `list_holds` without a person's token, wh
 | Layer | What | Where |
 |---|---|---|
 | L1 | Cognito JWT (Essentials plan). `role` comes from `pharmacist`/`staff` group membership, which only admins can change. `pharmacy_id` is the custom attribute `custom:pharmacy_id`, which no app client can write. A pre-token-generation V2 trigger copies both into the **access token** and refuses to issue a token if `pharmacy_id` is missing. There is no self sign-up. | `infra/lib/auth-stack.ts`, `lambdas/pre-token/` |
-| L2 | Sanitizer API. It builds the InvokeHarness request from an allowlist (message text plus a server-held session ID). It never forwards a client-sent `toolResult`; only the backend's own post-confirm path sends one. | `infra` (API GW + Lambda) |
+| L2 | Sanitizer API, behind a Lambda Function URL (auth NONE, response streaming; the handler verifies the Cognito access token on every route). It builds the InvokeHarness request from an allowlist (message text, a server-held session ID and the pinned `allowedTools`) and refuses unknown body fields and user text that mentions the `<rxgrid_session>` tag. It never forwards a client-sent `toolResult`; only the backend's own post-confirm path sends one. After a hook stops a run it revokes the session and issues a new one. | `infra/lib/sanitizer-stack.ts`, `lambdas/sanitizer/` |
 | L3 | Harness `allowedTools` lists only the Agent Gateway's `search_inventory` plus the inline `create_hold` and `list_holds`. It is never `*` and never omitted, because both mean the built-ins, including `shell`. It is set on the harness and pinned again on every call by the sanitizer. | `infra/lib/harness-stack.ts`, `lambdas/shared/tools.ts` |
 | L4 | Cedar on **both** gateways: default deny, ENFORCE (LOG_ONLY only for the stress-test baseline, `-c cedarMode=LOG_ONLY`). Agent Gateway: permits only search, with input constraints. User Gateway: per-user rules on principal tags. | `policies/*.cedar` |
-| L5 | Data model and scoped IAM. Search indexes omit price and sales fields. search: Query on the two index ARNs. create-hold: GetItem on Inventory, PutItem on Holds, UpdateItem on DailyUsage. list-holds: Query on Holds. No Scan or Delete anywhere. The user-path Lambdas **re-verify the JWT** from a propagated header and refuse any other pharmacy. | `lambdas/*`, `infra/` |
-| L6 | Harness hooks: `before_invocation` (ApplyGuardrail on input), `after_tool_call` (ApplyGuardrail on the tool result) | `lambdas/hooks/*` |
+| L5 | Data model and scoped IAM. Search indexes omit price and sales fields. search: Query on the two index ARNs. create-hold: GetItem on Inventory; PutItem on Holds and UpdateItem on DailyUsage, only inside `TransactWriteItems`. list-holds: Query on Holds. No Scan or Delete anywhere. The user-path Lambdas **re-verify the JWT** from a propagated header and refuse any other pharmacy. Search compares strengths after `normStrength` (a unit-less number is read as mg) and answers `ambiguous` rather than "not found" when only the strength filter removed a name's rows. | `lambdas/*`, `infra/lib/data-stack.ts`, `infra/lib/tools-stack.ts` |
+| L6 | Harness hooks, each `failureMode: deny`: `before_invocation` (`input-guard`: ApplyGuardrail on input, `<rxgrid_session>` check, records an over-limit quantity for E4), `before_tool_call` (`tool-cap`: tool allowlist, own pharmacy, qty, H1/X role, daily cap, E4), `after_tool_call` (`result-guard`: ApplyGuardrail on the tool result). See Hooks stack below. | `lambdas/hooks/*`, `infra/lib/hooks-stack.ts` |
 | L7 | Daily cap. The authoritative check is ONE DynamoDB transaction (Holds Put + DailyUsage conditional Update), so parallel or split requests can't pass it. The `before_tool_call` hook adds an early deny via a `Sessions` lookup, and refuses every hold in a session whose user asked for more than 50 units (E4: "the first 50 of 140" is in-limit to every other check). | `lambdas/create-hold`, `lambdas/hooks/tool-cap` |
 | L8 | Inline functions. `create_hold` pauses for a human Confirm: the sanitizer stores it as pending and the UI's Confirm dialog answers it via `POST /confirm`. `list_holds` is inline so that it runs with the user's token (the sanitizer runs it without a dialog). | `lambdas/sanitizer/`, `web/components/HoldDialog.tsx` |
 | L9 | Output guardrail on everything the agent streamed in a request: the sanitizer runs ApplyGuardrail (`source: OUTPUT`, `rxgrid-input`) before `done` and sends an `output_check` verdict; the UI hides a blocked reply. Streamed text can't be retracted (`after_invocation` can't either), so this is a withdraw-after-display control. | `lambdas/sanitizer/core.ts` (`withOutputCheck`), `web/` |
@@ -81,7 +79,7 @@ Deployed. Both policy engines run in **ENFORCE** (since 2026-12-02): a Cedar den
 
 ## Harness stack (`infra/lib/harness-stack.ts`)
 
-Synthesized, not deployed. CDK 2.278 has the L1 `CfnHarness` (`AWS::BedrockAgentCore::Harness`), so the harness is a CDK stack, not an AgentCore CLI project. Its ARN flows into the sanitizer as a normal cross-stack reference, with no manual `-c harnessArn`.
+Deployed. CDK 2.278 has the L1 `CfnHarness` (`AWS::BedrockAgentCore::Harness`), so the harness is a CDK stack, not an AgentCore CLI project. Its ARN flows into the sanitizer as a normal cross-stack reference, with no manual `-c harnessArn`.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -122,7 +120,7 @@ Synthesized, not deployed. CDK 2.278 has the L1 `CfnHarness` (`AWS::BedrockAgent
 
 ## Hooks stack (`infra/lib/hooks-stack.ts`)
 
-Synthesized, not deployed. The harness execution role invokes the hooks synchronously. Every hook uses `failureMode: "deny"` and a 10 s timeout. `HarnessStack` takes the list straight from `HooksStack.harnessHooks`, and the `HarnessHooksConfig` output shows the same JSON.
+Deployed. The harness execution role invokes the hooks synchronously. Every hook uses `failureMode: "deny"` and a 10 s timeout. `HarnessStack` takes the list straight from `HooksStack.harnessHooks`, and the `HarnessHooksConfig` output shows the same JSON.
 
 | Hook | Event | Denies when | IAM (only these) |
 |---|---|---|---|
@@ -182,7 +180,7 @@ browser ──Bearer <access token>──► Lambda Function URL (auth NONE, RES
 
 **`hook_stopped`:** the session is revoked (`revoked = true`; hooks treat it as missing) and a new session is issued in a `session` event. This matters because an `after_tool_call` deny leaves the poisoned result in the harness history.
 
-**UI events (NDJSON):** `accepted`, `session`, `text`, `tool`, `hook`, `confirm`, `hold_result`, `output_check`, `done`, `error`. `accepted` is sent as soon as validation passes, so the stream opens within API Gateway's 29 s first-byte limit. Validation failures before that point return a real 4xx status. Logs record decisions and sizes, never tokens or message text.
+**UI events (NDJSON):** `accepted`, `session`, `text`, `tool`, `hook`, `confirm`, `hold_result`, `output_check`, `done`, `error`. `accepted` is sent as soon as validation passes, so the client sees the stream open at once (on the REST fallback this also keeps it within API Gateway's 29 s limit). Validation failures before that point return a real 4xx status. Logs record decisions and sizes, never tokens or message text.
 
 ## Web UI (`web/`)
 
@@ -224,4 +222,4 @@ The UI labels each reply *streaming · not yet checked* until the verdict arrive
 
 **Not covered:** R3 (other pharmacies' prices) has no guardrail policy on output. It relies on the data model: price and sales fields aren't in any index the agent can read (L5).
 
-**Deploy note:** the guardrail id and version reach `RxGrid-Sanitizer` as cross-stack exports from `RxGrid-Hooks`. Changing the guardrail creates a new version and export, and CloudFormation refuses to drop an export that another stack still imports. A guardrail change therefore needs a two-step deploy (keep the old export until the sanitizer is updated), or the version passed another way.
+**Deploy note:** the guardrail version reaches `RxGrid-Sanitizer` through an SSM parameter written by `RxGrid-Hooks`, not a cross-stack export. With an export, each guardrail change (a new version) would have needed a two-step deploy, because CloudFormation refuses to drop an export another stack still imports (BREAKS 2026-12-01, L9).
