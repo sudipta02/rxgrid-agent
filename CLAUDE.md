@@ -30,7 +30,7 @@ EDGE CASES: ambiguous drug → ask; substitutes only same salt+strength and flag
    - `role` = group membership (admin-only).
    - `pharmacy_id` = `custom:pharmacy_id`, which no app client can write. CDK makes all attributes writable unless `writeAttributes` is set explicitly.
    - Fail closed: no valid pharmacy means no token.
-2. **Sanitizer API** in front of InvokeHarness (REST API + Cognito authorizer on access tokens + streaming Lambda, NDJSON; `lambdas/sanitizer/`).
+2. **Sanitizer API** in front of InvokeHarness (Lambda Function URL, auth NONE + RESPONSE_STREAM, with the Cognito access token verified in the handler on every route; streaming NDJSON; `lambdas/sanitizer/`). The earlier REST API + Cognito authorizer is a fallback only: its 29 s integration timeout cut turns (docs/BREAKS.md).
    - The harness has JWT inbound auth, so the sanitizer calls `POST /harnesses/invoke` over HTTPS with the person's own bearer token. The JS SDK only does SigV4, which a JWT harness rejects.
    - Builds the request from an allowlist (message text + server-held session ID + pinned `allowedTools`) rather than stripping a denylist. Unknown body fields are refused with 400. Per-call overrides it never forwards: `tools`, `skills`, `model` (`modelId`, `apiBase`, `additionalParams`), `systemPrompt`, `actorId`, `maxIterations`, `maxTokens`, `timeoutSeconds`, `runtimeUserId`, `qualifier`.
    - Never forwards a client-sent `toolResult`; only the backend's post-confirm path sends one. The server already rejects `toolUse` blocks.

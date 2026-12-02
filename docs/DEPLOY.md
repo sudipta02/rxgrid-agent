@@ -4,7 +4,7 @@ How to deploy RxGrid to the project's AWS account, test it, and tear it down. Ev
 
 **Status (2026-12-01): deployed and seeded.**
 - Done: Phase 0 (budget `rxgrid-monthly`, $10/month excluding credits, email alerts at 50%/100% actual and 100% forecast; the `rxgrid-openai` key provider), Phase 1, and Phase 2.
-- Phase 3 done (results below), except the 29 s fix, which waits on an AWS quota increase.
+- Phase 3 done (results below). The 29 s cut was fixed by moving the browser's front door to a Lambda Function URL (2026-12-02).
 - Not done yet: Phase 4 onwards.
 
 Each step marked 💲 creates billable resources or spends credits: run it only after an explicit go-ahead.
@@ -18,7 +18,7 @@ Each step marked 💲 creates billable resources or spends credits: run it only 
 | `RxGrid-Tools` | 3 tool Lambdas, Agent + User AgentCore Gateways, 2 Cedar policy engines (6 policies, LOG_ONLY) | per gateway call and per authorization; tool indexing ≈ $0.0006/month |
 | `RxGrid-Hooks` | 3 hook Lambdas, 2 Bedrock guardrails (CLASSIC) with pinned versions | per 1,000-character text unit checked |
 | `RxGrid-Harness` | AgentCore harness (OpenAI `gpt-6-luna`) and its execution role | per second of microVM CPU and memory while a session runs |
-| `RxGrid-Sanitizer` | REST API (throttled to 5 req/s, burst 10), Cognito authorizer, streaming Lambda | per request and Lambda second |
+| `RxGrid-Sanitizer` | Lambda Function URL (streaming; reserved concurrency 5; token verified in the handler), plus the original REST API kept as a fallback | Lambda request and second (Function URLs have no extra charge) |
 
 Nothing here has an hourly charge: no NAT gateways, no provisioned capacity, no instances. Idle, the stacks cost cents per month (log storage, gateway tool index).
 
@@ -141,7 +141,7 @@ These confirm: the right identity; the plan type (FREE or PAID); whether CDK is 
 **Phase 3 results, 2026-12-01 → 02** (about 12 agent turns; details in DOCS-CHECK 22, 32, 34, 37, 40–42 and BREAKS):
 - **Three real breaks found and logged:**
   - every brand-name search failed (index projection), fixed and redeployed;
-  - every response is cut at 29 s by API Gateway, fix waiting on quota case 179614748200628;
+  - every response was cut at 29 s by API Gateway; fixed on 2026-12-02 by a Function URL front door (quota case 179614748200628 left open, no longer needed);
   - the CLASSIC dosing topic blocked normal input and output, retuned and redeployed.
 - **DOCS-CHECK:**
   - 22: the hooks see `rxgrid-search___search_inventory`.
@@ -159,9 +159,11 @@ These confirm: the right identity; the plan type (FREE or PAID); whether CDK is 
   - `RxGrid-Hooks`, `RxGrid-Harness`, `RxGrid-Sanitizer`, with `-c sanitizerIntegrationTimeoutSeconds=29` until the quota is raised.
   - No IAM changes.
 - **UI walkthrough** (`web/.env.local`, `ph001_staff`): ambiguous name → asks which product; choice → stock table; hold → Confirm dialog → "Hold placed"; `list_holds` shows it; a dosing question is refused and the session rotates. Screenshots are in `docs/screenshots/live-0*.jpg` (00, 01 and 04 retaken after the Markdown rendering fix, PR #3). One test hold was created: 20 × Glycomet 500 from PH-005 for PH-001.
+- **2026-12-02, Function URL:** `RxGrid-Sanitizer` deployed twice with the user's OK: the URL, then a code-only CORS fix (BREAKS 2026-12-02). The output `RxGrid-Sanitizer.SanitizerFunctionUrl` goes in `web/.env.local` (`NEXT_PUBLIC_SANITIZER_URL`) and in the stress test's `SANITIZER_URL`. The UI flow was re-run through it. One more test hold: 5 × Glycomet 1g from PH-003 for PH-001.
 - **Still to do:**
-  - When the quota case is approved, redeploy `RxGrid-Sanitizer` without the `=29` flag (default 260 s) and re-test a long turn.
+  - Remove the REST API (still limited to 29 s) after the stress test has run through the URL. If the quota is approved first, it can instead be raised with the default 260 s.
   - In a later Hooks deploy, delete the one-deploy LEGACY export block in `hooks-stack.ts`.
+- **Deploy flags now:** `npx cdk deploy RxGrid-Sanitizer -c sanitizerIntegrationTimeoutSeconds=29 -c allowedOrigins=http://localhost:3000`. Keep `=29` while the quota is 29 s, or CloudFormation rejects the REST integration.
 
 ## Phase 4: Cedar to ENFORCE
 
