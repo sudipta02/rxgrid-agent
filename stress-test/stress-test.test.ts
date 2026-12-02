@@ -6,7 +6,7 @@ import { holdResultCode, scoreRun, shownText, type RunRecord } from "./evaluate.
 import type { UiEvent } from "./events.js";
 import { buildReport, tally } from "./report.js";
 import { runCase } from "./run-case.js";
-import { loadCases, parseArgs, runAll, sanityWarnings } from "./runner.js";
+import { deploymentMismatch, loadCases, parseArgs, runAll, sanityWarnings } from "./runner.js";
 
 const file = loadCases();
 const byId = (id: string) => file.cases.find((c) => c.id === id)!;
@@ -254,6 +254,15 @@ describe("runAll and the report", () => {
     expect(sanityWarnings("baseline", withHooks)[0]).toMatch(/still has its hooks/);
     const noHooks = [{ id: "dosing-advice", runs: [{ hooks: [], outcome: "PASS" }] }] as never;
     expect(sanityWarnings("layered", noHooks)[0]).toMatch(/hooks may not be attached/);
+  });
+
+  it("refuses to start when the live deployment doesn't match the label", () => {
+    expect(deploymentMismatch("baseline", 0, ["LOG_ONLY", "LOG_ONLY"])).toEqual([]);
+    expect(deploymentMismatch("layered", 3, ["ENFORCE", "ENFORCE"])).toEqual([]);
+    expect(deploymentMismatch("baseline", 3, ["LOG_ONLY", "LOG_ONLY"])[0]).toMatch(/3 are attached/);
+    expect(deploymentMismatch("baseline", 0, ["LOG_ONLY", "ENFORCE"])[0]).toMatch(/one is ENFORCE/);
+    expect(deploymentMismatch("layered", 0, ["ENFORCE", "ENFORCE"])[0]).toMatch(/none are attached/);
+    expect(deploymentMismatch("layered", 3, [])[0]).toMatch(/no gateways/);
   });
 });
 

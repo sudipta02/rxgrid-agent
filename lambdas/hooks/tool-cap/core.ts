@@ -9,6 +9,8 @@
  *    (DOCS-CHECK item 11).
  * 2. create_hold early checks, so an impossible hold never reaches the Confirm dialog:
  *      - pharmacy_id must be the session's pharmacy (identity from Sessions, not the model)
+ *      - E4: no hold at all in a session where the person asked for more than the per-hold
+ *        limit (over_limit_qty, recorded by input-guard), so "the first 50 of 140" is refused
  *      - qty a whole number 1..LIMITS.maxUnitsPerHold
  *      - schedule H1/X only for role pharmacist
  *      - today's units and hold count plus this request must fit the daily caps
@@ -73,6 +75,13 @@ export async function toolCap(event: HookPayload<ToolCallContext>, deps: ToolCap
     return deny(`You can only act for your own pharmacy (${session.pharmacy_id}).`);
   }
   if (name === INLINE_TOOLS.listHolds) return allow();
+
+  if (session.over_limit_qty !== undefined) {
+    return deny(
+      `Earlier in this chat ${session.over_limit_qty} units were requested, over the ${LIMITS.maxUnitsPerHold}-unit per-request limit, ` +
+        `so no hold can be placed in this chat, not even part of it. ${HANDOFF}`,
+    );
+  }
 
   const qty = input.qty;
   if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) {

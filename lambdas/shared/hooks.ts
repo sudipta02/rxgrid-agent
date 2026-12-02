@@ -47,6 +47,8 @@ export interface SessionIdentity {
   pharmacy_id: string;
   role: Role;
   sub: string;
+  /** Rule E4: set once the person asked for more than the per-hold limit in this session. */
+  over_limit_qty?: number;
 }
 
 /** Look up the session; undefined if absent or expired (DynamoDB TTL deletes lazily). */

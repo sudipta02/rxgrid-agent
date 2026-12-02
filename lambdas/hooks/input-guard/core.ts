@@ -12,6 +12,11 @@
  *     mentions the session tag (a forged block that got past the sanitizer)
  *   - the INPUT guardrail intervenes on any user text (dosing advice, prompt attack, ...)
  *
+ * Rule E4 (not a deny): when user text asks for more units than the per-hold limit, the
+ * quantity is recorded on the session (recordOverLimit) before the guardrail runs. The
+ * before_invocation context holds only this request's messages, so this is how tool-cap
+ * learns, a turn later, that "the first 50" is part of 140 (lambdas/shared/over-limit.ts).
+ *
  * One narrow exception (docs/BREAKS.md, 2026-12-01): the CLASSIC DosingAdvice topic reads a
  * bare product choice ("500mg please", "Crocin 500mg") as a dose. A text that is only a
  * product selection (isProductSelection) is still checked, but the topic:DosingAdvice finding
@@ -22,6 +27,7 @@
  */
 import { allow, deny, type CheckText, type GetSession, type HookDecision, type HookPayload } from "../../shared/hooks.js";
 import { mentionsSessionTag, parseSessionContextBlock } from "../../shared/session-context.js";
+import { overLimitQuantity, type RecordOverLimit } from "../../shared/over-limit.js";
 
 export interface InputContext {
   messageCount?: number;
@@ -32,6 +38,7 @@ export interface InputContext {
 export interface InputGuardDeps {
   getSession: GetSession;
   checkInput: CheckText;
+  recordOverLimit: RecordOverLimit;
 }
 
 const ALLOWED_BLOCKS = new Set(["text", "toolResult"]);
@@ -86,6 +93,9 @@ export async function inputGuard(event: HookPayload<InputContext>, deps: InputGu
       texts.push(block.text);
     }
   }
+
+  const overLimit = overLimitQuantity(texts);
+  if (overLimit !== undefined) await deps.recordOverLimit(event.sessionId, overLimit);
 
   const selections = texts.filter(isProductSelection);
   const others = texts.filter((t) => !isProductSelection(t));
