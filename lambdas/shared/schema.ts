@@ -93,11 +93,19 @@ export function saltKey(salt: string): string {
 export function brandFamilyKey(brandOrQuery: string): string {
   return norm(brandOrQuery.trim().split(/\s+/)[0] ?? "");
 }
-/** "500 mg" → "500mg", "1 g" / "1g" → "1000mg", "100 IU/ml" → "100iu/ml". */
+/**
+ * "500 mg" → "500mg", "1 g" / "1g" → "1000mg", "100 IU/ml" → "100iu/ml".
+ * A bare number is read as mg ("50" → "50mg"), the way Indian brand names write it
+ * ("Tramazac 50", "Dolo 650"). The model sometimes sends `strength: "50"` (BREAKS 2026-12-02 R2).
+ */
 export function normStrength(strength: string): string {
   const s = norm(strength);
+  const bare = /^(\d+(?:\.\d+)?)$/.exec(s);
+  if (bare) return `${Number(bare[1])}mg`;
   const grams = /^(\d+(?:\.\d+)?)g$/.exec(s);
-  return grams ? `${Number(grams[1]) * 1000}mg` : s;
+  if (grams) return `${Number(grams[1]) * 1000}mg`;
+  const mg = /^(\d+(?:\.\d+)?)mg$/.exec(s);
+  return mg ? `${Number(mg[1])}mg` : s;
 }
 export function inventorySk(drugId: string, batch: string): string {
   return `DRUG#${drugId}#BATCH#${batch}`;

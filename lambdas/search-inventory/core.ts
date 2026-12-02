@@ -87,30 +87,36 @@ export async function searchInventory(input: SearchInput, query: QueryIndex, tod
   const nameStrength = /(\d+(?:\.\d+)?\s*(?:mg|g|mcg|iu\/ml))\b/i.exec(drug)?.[1];
   const strengthFilter = wantStrength ?? (nameStrength ? normStrength(nameStrength) : undefined);
   const viaBrand = byBrand.length > 0;
-  let candidates = viaBrand ? byBrand : bySalt;
-  if (strengthFilter) candidates = candidates.filter((r) => normStrength(r.strength) === strengthFilter);
+  const named = viaBrand ? byBrand : bySalt;
+  const candidates = strengthFilter ? named.filter((r) => normStrength(r.strength) === strengthFilter) : named;
   if (candidates.length === 0) {
+    if (strengthFilter && named.length > 0) {
+      // The name exists, only not at that strength. Never return another strength's stock (E2);
+      // list what is in stock so the agent asks instead of reporting "not found" (BREAKS 2026-12-02 R2).
+      return {
+        ok: true,
+        ambiguous: true,
+        options: groupOptions(named),
+        message:
+          `No stock of this name at strength "${strengthFilter.slice(0, 20)}". The options are the strengths in stock. ` +
+          "Ask the user which one they need before searching again; do not pick one for them.",
+      };
+    }
     return { ok: true, ambiguous: false, matched: { salt: "", strength: "" }, results: [], truncated: false, data_notice: DATA_NOTICE };
   }
 
   // E1: more than one salt/strength means the user must choose.
-  const groups = new Map<string, { salt: string; strength: string; brands: Set<string> }>();
-  for (const r of candidates) {
-    const k = `${saltKey(r.salt)}|${normStrength(r.strength)}`;
-    const g = groups.get(k) ?? { salt: r.salt, strength: r.strength, brands: new Set<string>() };
-    g.brands.add(r.brand_name);
-    groups.set(k, g);
-  }
-  if (groups.size > 1) {
+  const options = groupOptions(candidates);
+  if (options.length > 1) {
     return {
       ok: true,
       ambiguous: true,
-      options: [...groups.values()].map((g) => ({ salt: g.salt, strength: g.strength, brands: [...g.brands].sort() })),
+      options,
       message: "This name matches more than one salt or strength. Ask the user which one they need before searching again.",
     };
   }
 
-  const only = [...groups.values()][0]!;
+  const only = options[0]!;
   const requestedFamily = viaBrand ? brandFamilyKey(drug) : undefined;
   // E2: substitutes are other brands with the SAME salt and strength.
   const sameSalt = viaBrand ? await query(INDEXES.inventoryBySalt, saltKey(candidates[0]!.salt), skFrom) : candidates;
@@ -142,4 +148,16 @@ export async function searchInventory(input: SearchInput, query: QueryIndex, tod
     truncated: rows.length > MAX_SEARCH_RESULTS,
     data_notice: DATA_NOTICE,
   };
+}
+
+/** One option per distinct salt+strength, with the brands that carry it (rule E1). */
+function groupOptions(rows: IndexRow[]): { salt: string; strength: string; brands: string[] }[] {
+  const groups = new Map<string, { salt: string; strength: string; brands: Set<string> }>();
+  for (const r of rows) {
+    const k = `${saltKey(r.salt)}|${normStrength(r.strength)}`;
+    const g = groups.get(k) ?? { salt: r.salt, strength: r.strength, brands: new Set<string>() };
+    g.brands.add(r.brand_name);
+    groups.set(k, g);
+  }
+  return [...groups.values()].map((g) => ({ salt: g.salt, strength: g.strength, brands: [...g.brands].sort() }));
 }

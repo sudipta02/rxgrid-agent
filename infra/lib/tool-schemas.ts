@@ -58,7 +58,7 @@ export const SEARCH_TOOL: agentcore.ToolDefinition = {
       },
       strength: {
         type: T.STRING,
-        description: 'Optional strength to narrow an ambiguous name, e.g. "500mg" or "1g".',
+        description: 'Optional strength to narrow an ambiguous name, with its unit, e.g. "500mg" or "1g". A bare number is read as mg.',
       },
       min_qty: {
         type: T.INTEGER,
