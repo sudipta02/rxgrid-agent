@@ -225,6 +225,12 @@ Commit `results-*.json` and `results.md`.
 - **Deploys** (each with the user's OK): baseline twice (the first kept its hooks), restored twice. Final state: `get-harness` 3 hooks, both gateways READY / ENFORCE, `cdk diff` 0 differences.
 - **Note:** both results files record commit `c99b715`. The baseline ran with the uncommitted runner pre-flight and the `Hooks: []` fix, which are committed together with the results.
 
+## Phase 5b: E4 limit-splitting fix
+- **Change:** `input-guard` records a requested quantity over 50 on the Sessions row (`over_limit_qty`), and `tool-cap` refuses every hold in that session (BREAKS 2026-12-02, E4).
+- **`cdk diff RxGrid-Hooks`:** one new IAM statement (`RecordOverLimitQty`: `dynamodb:UpdateItem` on Sessions, limited to `session_id` + `over_limit_qty`) and 3 hook Lambda code updates. No replacements, and the hook ARNs are unchanged, so the harness needs no redeploy.
+- **Deploy** (with the user's OK): `cd infra; npx cdk deploy RxGrid-Hooks --exclusively -c allowedOrigins=http://localhost:3000; cd ..`, 89 s.
+- **Re-test:** `npm run stress -- --label layered --case limit-splitting --case control-otc-hold`: 10/10 pass. The result is saved as `stress-test/results-e4-retest.json`. A `--case` run overwrites `results-layered.json`, so rename the file afterwards and restore the full run with `git checkout`.
+
 ## Watching cost
 
 - About 24 hours after deploying, look at Cost Explorer by service, excluding credits. Expect cents.
