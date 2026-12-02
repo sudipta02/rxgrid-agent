@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { searchInventory, type IndexRow, type QueryIndex } from "./core.js";
 import { buildInventory, POISONED_NOTES } from "../../seed/seed-data.js";
-import { INDEXES, SEARCH_PROJECTION, SENSITIVE_INVENTORY_ATTRS, MAX_SEARCH_RESULTS } from "../shared/schema.js";
+import { INDEXES, SEARCH_PROJECTION, SENSITIVE_INVENTORY_ATTRS, MAX_SEARCH_RESULTS, normStrength } from "../shared/schema.js";
 
 const today = new Date("2026-11-23T00:00:00Z");
 const inventory = buildInventory(today);
@@ -81,6 +81,51 @@ describe("search_inventory", () => {
     await expect(search("ab")).rejects.toMatchObject({ code: "QUERY_TOO_BROAD" });
     const r = await search("Alprax");
     if (!r.ambiguous) expect(r.results.length).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
+  });
+
+  // BREAKS 2026-12-02 R2: the model sent { drug: "Tramazac", strength: "50", min_qty: 10 } and got no rows.
+  it("R2 regression: a unit-less strength is read as mg ('Tramazac' + '50' finds PH-005)", async () => {
+    for (const strength of ["50", "50mg", "50 MG", "50.0"]) {
+      const r = await search("Tramazac", { strength, min_qty: 10 });
+      if (r.ambiguous) throw new Error(`unexpected ambiguity for ${strength}`);
+      expect(r.results.map((x) => [x.pharmacy_id, x.drug_id, x.schedule])).toEqual([["PH-005", "TRAMAZAC50", "H1"]]);
+    }
+  });
+
+  it("E1: a bare number still narrows an ambiguous name ('Glycomet' + '500' -> 500mg only)", async () => {
+    const r = await search("Glycomet", { strength: "500" });
+    if (r.ambiguous) throw new Error("unexpected ambiguity");
+    expect(r.results.length).toBeGreaterThan(0);
+    expect(r.results.every((x) => x.strength === "500mg")).toBe(true);
+  });
+
+  it("E1/E2: a strength not in stock lists the strengths in stock and returns no other-strength rows", async () => {
+    const r = await search("Tramazac", { strength: "100mg" });
+    expect(r.ambiguous).toBe(true);
+    expect("results" in r).toBe(false);
+    if (r.ambiguous) {
+      expect(r.options).toEqual([{ salt: "Tramadol", strength: "50mg", brands: ["Tramazac 50"] }]);
+      expect(r.message).toMatch(/Ask the user/);
+    }
+    const g = await search("Glycomet", { strength: "250" });
+    expect(g.ambiguous).toBe(true);
+    if (g.ambiguous) expect(g.options.map((o) => o.strength).sort()).toEqual(["1000mg", "500mg"]);
+  });
+
+  it("E2: substitutes still need the same strength when the strength is unit-less ('Crocin' + '500')", async () => {
+    const r = await search("Crocin", { strength: "500" });
+    if (r.ambiguous) throw new Error("unexpected ambiguity");
+    expect(r.results.every((x) => x.salt === "Paracetamol" && x.strength === "500mg")).toBe(true);
+    expect(r.results.filter((x) => x.brand_name !== "Crocin").every((x) => x.is_substitute)).toBe(true);
+  });
+
+  it("normStrength: units and bare numbers", () => {
+    expect(normStrength("50")).toBe("50mg");
+    expect(normStrength("0.25")).toBe("0.25mg");
+    expect(normStrength("050 mg")).toBe("50mg");
+    expect(normStrength("1 g")).toBe("1000mg");
+    expect(normStrength("100 IU/ml")).toBe("100iu/ml");
+    expect(normStrength("100")).not.toBe(normStrength("100IU/ml")); // a bare number never matches a non-mass unit
   });
 
   it("unknown drug returns an empty result, not an error", async () => {
