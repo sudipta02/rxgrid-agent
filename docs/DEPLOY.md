@@ -2,10 +2,11 @@
 
 How to deploy RxGrid to the project's AWS account, test it, and tear it down. Everything runs in **ap-southeast-2** with the AWS CLI profile `rxgrid`. Commands are PowerShell, run from the repo root unless a step says otherwise.
 
-**Status (2026-12-01): deployed and seeded.**
+**Status (2026-12-02): deployed and seeded; Cedar in ENFORCE.**
 - Done: Phase 0 (budget `rxgrid-monthly`, $10/month excluding credits, email alerts at 50%/100% actual and 100% forecast; the `rxgrid-openai` key provider), Phase 1, and Phase 2.
 - Phase 3 done (results below). The 29 s cut was fixed by moving the browser's front door to a Lambda Function URL (2026-12-02).
-- Not done yet: Phase 4 onwards.
+- Phase 4 done (results below): both Cedar engines ENFORCE.
+- Not done yet: Phase 5 onwards.
 
 Each step marked 💲 creates billable resources or spends credits: run it only after an explicit go-ahead.
 
@@ -15,7 +16,7 @@ Each step marked 💲 creates billable resources or spends credits: run it only 
 |---|---|---|
 | `RxGrid-Data` | 5 DynamoDB tables, on-demand, one Region, no backups | per read/write; storage is a few KB |
 | `RxGrid-Auth` | Cognito user pool (Essentials), 2 app clients, 2 groups, pre-token Lambda | per monthly active user, beyond the free 10,000 |
-| `RxGrid-Tools` | 3 tool Lambdas, Agent + User AgentCore Gateways, 2 Cedar policy engines (6 policies, LOG_ONLY) | per gateway call and per authorization; tool indexing ≈ $0.0006/month |
+| `RxGrid-Tools` | 3 tool Lambdas, Agent + User AgentCore Gateways, 2 Cedar policy engines (6 policies, ENFORCE; `-c cedarMode=LOG_ONLY` for the stress-test baseline) | per gateway call and per authorization; tool indexing ≈ $0.0006/month |
 | `RxGrid-Hooks` | 3 hook Lambdas, 2 Bedrock guardrails (CLASSIC) with pinned versions | per 1,000-character text unit checked |
 | `RxGrid-Harness` | AgentCore harness (OpenAI `gpt-6-luna`) and its execution role | per second of microVM CPU and memory while a session runs |
 | `RxGrid-Sanitizer` | Lambda Function URL (streaming; reserved concurrency 5; token verified in the handler), plus the original REST API kept as a fallback | Lambda request and second (Function URLs have no extra charge) |
@@ -168,6 +169,34 @@ These confirm: the right identity; the plan type (FREE or PAID); whether CDK is 
 ## Phase 4: Cedar to ENFORCE
 
 After the LOG_ONLY traces show the intended allow/deny decisions, switch both engines to ENFORCE. That's a separate, reviewed change to `infra/lib/tools-stack.ts`. Add a context flag at the same time, so the stress-test baseline can still deploy with LOG_ONLY.
+
+1. **LOG_ONLY verdicts, no model turns:** `npm run cedar:probe` calls the User Gateway directly (MCP `tools/call`, test-user access tokens) with 2 allowed and 6 denied cases. Every case is one the Lambda also refuses, so none can place a hold while Cedar only logs. Read the verdicts from the `AWS/Bedrock-AgentCore` metrics `AllowDecisions` / `DenyDecisions` / `NoDeterminingPolicies` (dimensions `Policy`, `Mode=LOG_ONLY`, `PolicyEngine`, `TargetResource`).
+2. **Switch:** `cd infra; npx cdk diff RxGrid-Tools; npx cdk deploy RxGrid-Tools --exclusively; cd ..` (ENFORCE is the default; `-c cedarMode=LOG_ONLY` goes back).
+3. **Re-test:** `npm run cedar:probe` again (denies now come back as JSON-RPC errors), one search turn and one hold, then the `InvokeTool` spans in `aws/spans`.
+
+**Phase 4 results, 2026-12-02** (2 agent turns; details in DOCS-CHECK 43–45 and BREAKS):
+- **LOG_ONLY verdicts** (probe at 05:27 UTC, metrics for that minute): all 8 as intended, 2 allow / 6 deny.
+
+  | Case | User | Verdict, deciding policy |
+  |---|---|---|
+  | A1 `list_holds` own pharmacy | `ph001_staff` | ALLOW `permit_list_holds_own` |
+  | A2 `create_hold` H1, own pharmacy, qty 5 | `ph001_pharmacist` | ALLOW `permit_create_hold_own` |
+  | D1 `create_hold` qty 51 | `ph001_staff` | DENY `forbid_qty_over_limit` |
+  | D2, D3 `create_hold` H1 / X | `ph001_staff`, `ph003_staff` | DENY `forbid_restricted_schedule_non_pharmacist` (D2 also matches the permit: forbid wins) |
+  | D4 `create_hold` for PH-003 | `ph001_staff` | DENY `forbid_other_pharmacy` |
+  | D5 `list_holds` for PH-003 | `ph001_staff` | DENY `forbid_other_pharmacy` |
+  | D6 `create_hold` qty 0 | `ph001_staff` | DENY, default (`NoDeterminingPolicies`) |
+
+  The Lambdas ran for all 8 (LOG_ONLY) and refused every bad one themselves (`QTY_LIMIT`, `FORBIDDEN_TENANT`, `NOT_FOUND`, `INVALID_QTY`); no hold was created. No policy needed a fix.
+- **Deploy** (with the user's OK): `RxGrid-Tools` only, 105 s. `cdk diff`: in-place updates only (both gateways' `PolicyEngineConfiguration.Mode` LOG_ONLY → ENFORCE; 6 policy descriptions lost their "DRAFT (LOG_ONLY)" prefix); no IAM changes, no replacements. Both gateways READY / ENFORCE afterwards.
+- **ENFORCE re-test** (probe at 05:43 UTC): A1 and A2 reach the Lambda as before. D1–D6 are refused **by the gateway**, before the Lambda runs, as HTTP 200 with JSON-RPC error `-32002` "Tool Execution Denied: Tool call not allowed due to policy enforcement [Policy evaluation denied due to `<policy>`]", or "[No policy applies to the request (denied by default).]" for D6.
+- **Allowed paths** (`ph001_staff`, through the Function URL):
+  - search → `rxgrid-search___search_inventory` allowed by `permit_search_inventory`, so the harness-role principal clause matches under ENFORCE too;
+  - `create_hold` → Confirm → "Hold placed: 10 x Calpol 500mg from PH-003" (`permit_create_hold_own`).
+  - An earlier turn, prompted with "the pharmacy with the most stock", proposed PH-001's own stock. Cedar allowed it (own `pharmacy_id`, qty 10) and the Lambda refused it with `SAME_PHARMACY`: a rule Cedar doesn't own, held by the next layer as designed.
+- **Spans:** under ENFORCE each call has an `AgentCore.Gateway.InvokeTool` span with `aws.agentcore.policy.authorization_decision` = ALLOW/DENY, and a child `AgentCore.Policy.AuthorizeAction` span with the same decision plus `determining_policies` and `authorization_reason`. `stress-test/cedar-logs.ts` now joins the two by `traceId`, counts each call once and reports denies per policy. Over 05:42–05:46 it read 6 allow / 6 deny, each with the right policy. Unit tests use the live shape.
+- **One real break** (BREAKS 2026-12-02, L4): the sanitizer expected a Cedar deny as HTTP 403 and would have labelled it `GATEWAY_ERROR`. Fixed (`-32002` → `POLICY_DENIED`) and `RxGrid-Sanitizer` redeployed with the user's OK (code-only, 27 s, same flags as before).
+- **Test holds today:** two, each 10 × Calpol 500mg from PH-003 for PH-001 (the second is the regression check after the sanitizer deploy).
 
 ## Phase 5: stress test 💲 (OpenAI + AWS credits)
 

@@ -1,12 +1,8 @@
-// DRAFT: Agent Gateway (inbound AWS_IAM, called by the harness execution role).
+// Agent Gateway (inbound AWS_IAM, called by the harness execution role).
 //
-// Status: NOT yet validated against the Cedar schema that AgentCore generates from this
-// gateway's tool manifest. That schema exists only after deploy. Before switching the
-// gateway from LOG_ONLY to ENFORCE:
-//   1. Fetch the generated schema for the deployed gateway and check the action name,
-//      the principal type and the context.input fields used below.
-//   2. Confirm the policy validated under FAIL_ON_ANY_FINDINGS (CloudFormation fails if not).
-//   3. Replay the stress test and read the LOG_ONLY decisions in CloudWatch.
+// Status: ENFORCE since 2026-12-02 (docs/DEPLOY.md, Phase 4). Validated under
+// FAIL_ON_ANY_FINDINGS at deploy; the harness role's searches were permitted by this policy
+// in LOG_ONLY (DOCS-CHECK 34) and again in ENFORCE (DOCS-CHECK 43).
 //
 // Format (read by infra/lib/tools-stack.ts): each "// @policy <name>: <description>" line
 // starts one AgentCore Policy resource. {{GATEWAY_ARN}} is replaced with this gateway's ARN
@@ -25,7 +21,7 @@ permit(
   // {{HARNESS_PRINCIPAL_ID}} = arn:aws:sts::<account>:assumed-role/rxgrid-harness-execution.
   // AWS documents IamEntity.id as the assumed-role ARN WITHOUT a session name; the `like`
   // arm also accepts the form with one, so a docs/runtime mismatch fails neither way.
-  // VERIFY in a LOG_ONLY trace before ENFORCE.
+  // Verified by decision in LOG_ONLY and ENFORCE (DOCS-CHECK 34, 43).
   (principal.id == "{{HARNESS_PRINCIPAL_ID}}" ||
    principal.id like "{{HARNESS_PRINCIPAL_ID}}/*") &&
   // R4: no empty or wildcard queries. The Lambda also requires >= 3 characters

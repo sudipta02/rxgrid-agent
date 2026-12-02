@@ -1,15 +1,13 @@
-// DRAFT: User Gateway (inbound CUSTOM_JWT, Cognito access tokens from rxgrid-web and
+// User Gateway (inbound CUSTOM_JWT, Cognito access tokens from rxgrid-web and
 // rxgrid-stress-test). Only the UI backend calls it, with the signed-in person's token.
 // The pre-token trigger puts `pharmacy_id` and `role` claims into the access token; AgentCore
 // exposes JWT claims as principal tags (principal.hasTag / principal.getTag).
 //
-// Status: NOT yet validated against the Cedar schema that AgentCore generates from this
-// gateway's tool manifest. That schema exists only after deploy. Before switching the
-// gateway from LOG_ONLY to ENFORCE:
-//   1. Fetch the generated schema and check action names, the OAuthUser tag type, and that
-//      qty is typed Long (JSON Schema "integer") and schedule/pharmacy_id are String.
-//   2. Confirm each policy validated under FAIL_ON_ANY_FINDINGS.
-//   3. Replay the stress test and read the LOG_ONLY decisions in CloudWatch.
+// Status: ENFORCE since 2026-12-02 (docs/DEPLOY.md, Phase 4). Each policy validated against
+// the generated schema under FAIL_ON_ANY_FINDINGS at deploy, and every rule here produced
+// its intended verdict live, first in LOG_ONLY (metrics) and then in ENFORCE (refusals):
+// `npm run cedar:probe`. `-c cedarMode=LOG_ONLY` (stress-test baseline only) turns
+// enforcement off again.
 //
 // Format (read by infra/lib/tools-stack.ts): each "// @policy <name>: <description>" line
 // starts one AgentCore Policy resource. {{GATEWAY_ARN}} is filled at synth time.

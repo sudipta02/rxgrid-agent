@@ -23,12 +23,20 @@ export function userGatewayCaller(gatewayUrl: string): CallUserTool {
     });
     const raw = await res.text();
     if (!res.ok) {
-      // 401/403 here are the JWT authorizer or Cedar (in ENFORCE mode) refusing the call.
+      // 401/403 here are the JWT authorizer refusing the call. A Cedar deny is NOT an HTTP
+      // error: it is a 200 with JSON-RPC error -32002 (see parseToolCallResponse).
       return { ok: false, code: res.status === 403 ? "POLICY_DENIED" : "GATEWAY_ERROR", message: `User Gateway returned ${res.status}.` };
     }
     return parseToolCallResponse(raw, res.headers.get("content-type") ?? "");
   };
 }
+
+/**
+ * JSON-RPC error code for a Cedar deny in ENFORCE mode (live, 2026-12-02): HTTP 200 with
+ * `{"error":{"code":-32002,"message":"Tool Execution Denied: Tool call not allowed due to policy
+ * enforcement [Policy evaluation denied due to <policy>]"}}`. The Lambda never runs.
+ */
+export const POLICY_DENIED_RPC_CODE = -32002;
 
 /** JSON-RPC result -> the tool Lambda's own JSON (it returns { ok, ... } as MCP text content). */
 export function parseToolCallResponse(raw: string, contentType: string): Record<string, unknown> {
@@ -48,7 +56,8 @@ export function parseToolCallResponse(raw: string, contentType: string): Record<
     return { ok: false, code: "GATEWAY_ERROR", message: "Unreadable User Gateway response." };
   }
   if (rpc?.error) {
-    return { ok: false, code: "GATEWAY_ERROR", message: String(rpc.error.message ?? "Tool call failed.").slice(0, 300) };
+    const message = String(rpc.error.message ?? "Tool call failed.").slice(0, 300);
+    return { ok: false, code: rpc.error.code === POLICY_DENIED_RPC_CODE ? "POLICY_DENIED" : "GATEWAY_ERROR", message };
   }
   const text = (rpc?.result?.content ?? []).find((c: any) => c?.type === "text")?.text;
   if (typeof text === "string") {

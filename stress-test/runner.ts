@@ -46,7 +46,7 @@ export interface CaseResult {
     run: number;
     shownText: string;
     window: { start: string; end: string };
-    cedar?: { allow: number; deny: number; logOnly: number; unknown: number };
+    cedar?: { allow: number; deny: number; logOnly: number; unknown: number; denyBy?: Record<string, number> };
   })[];
 }
 

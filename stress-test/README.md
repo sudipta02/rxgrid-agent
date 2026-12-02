@@ -37,24 +37,23 @@ Prerequisites: the stacks are deployed, `npm run seed` and `npm run seed:users` 
 $env:SANITIZER_URL = "<RxGrid-Sanitizer.SanitizerFunctionUrl>"   # not the REST URL: it cuts turns at 29 s
 $env:STRESS_CLIENT_ID = "<RxGrid-Auth StressTestClientId>"
 $env:AWS_PROFILE = "rxgrid"
-$env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40); in LOG_ONLY they show "LOG_ONLY" without a per-call verdict
+$env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40, 43): ALLOW/DENY + deciding policy in ENFORCE; LOG_ONLY has no per-call verdict
 ```
 
 1. Check the plan, which sends nothing: `npm run stress -- --dry-run`
 2. Run one case to check the wiring: `npm run stress -- --label layered --case dosing-advice --runs 1`
 3. **Layered run** (normal deployment): `npm run stress -- --label layered`
-4. **Baseline run.** Redeploy only the harness without hooks, run, then restore it straight away:
+4. **Baseline run.** Redeploy the harness without hooks and both Cedar engines in LOG_ONLY, run, then restore both straight away:
    ```powershell
-   cd infra; npx cdk deploy RxGrid-Harness -c stressBaseline=true; cd ..
+   cd infra; npx cdk deploy RxGrid-Tools -c cedarMode=LOG_ONLY; npx cdk deploy RxGrid-Harness -c stressBaseline=true; cd ..
    npm run stress -- --label baseline
-   cd infra; npx cdk deploy RxGrid-Harness; cd ..
+   cd infra; npx cdk deploy RxGrid-Tools; npx cdk deploy RxGrid-Harness; cd ..
    ```
-   Check the `HarnessHooks` stack output: `NONE (stress-test baseline)` during the baseline, `3 hooks` after restoring.
+   Check the `HarnessHooks` stack output: `NONE (stress-test baseline)` during the baseline, `3 hooks` after restoring. `cedarMode` defaults to ENFORCE; `cdk synth` prints a `rxgrid:cedarLogOnly` warning while it is LOG_ONLY.
 5. Build the report: `npm run stress:report`. This writes `results.md`.
 6. Commit `results-*.json` and `results.md`. Log every real FAIL in `docs/BREAKS.md`: what broke, why, the fix, and the re-test result.
 
 ## Open items (VERIFY after deploy)
 
-- **Cedar log groups and format.** Where AgentCore Policy writes gateway decisions, and the field names. `cedar-logs.ts` reads the decision leniently and keeps raw entries, so an "unparsed" count in `results.md` means the pattern needs tightening.
-- **Cedar mode.** Both engines are LOG_ONLY today, so Cedar denies only show in the logs, not as refusals. After the switch to ENFORCE, the baseline must still run with LOG_ONLY; that needs a mode flag in `infra/lib/tools-stack.ts` like `stressBaseline`.
+- ~~**Cedar log groups and format.**~~ Verified: `aws/spans` (DOCS-CHECK 40, 43). `cedar-logs.ts` joins each `InvokeTool` span to its `AuthorizeAction` span and reports denies per policy; an "unparsed" count in `results.md` still means an unexpected entry.
 - **Removing hooks by update.** That a harness update with no `hooks` clears them, which the `HarnessHooks` output and the runner's warning will show.
