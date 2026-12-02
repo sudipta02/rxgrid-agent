@@ -18,7 +18,14 @@ Format:
 - **What broke:** first live turns through the sanitizer (`ph001_staff`, "Is Crocin 500mg available…", session `rx-f62da66c-…`; then "Is Glycomet available…", `rx-d46a07f2-…`). The client got `accepted` at 0.8 s and hook/tool events at 3.9–16.4 s, so the stream really was streaming, then the connection closed with `terminated` at 29.8 s (and 30.7 s). The sanitizer Lambda carried on and finished normally (`POST /chat` `OK`, `OUTPUT_CHECK` passed, 57.6 s) with nobody listening.
 - **Why:** the REST integration (`infra/lib/sanitizer-stack.ts`, `LambdaIntegration` with `ResponseTransferMode.STREAM`) sets no `timeout`, so `get-integration` shows `timeoutInMillis: 29000`. In STREAM mode that caps the **whole** response, not only the time to first byte; the stack's comment assumed the 15-minute streaming limit applied. The account quota "Maximum integration timeout in milliseconds" (`L-E5AE38E3`) is also 29000, so the integration can't simply be raised. A turn with two searches takes ~55 s on `gpt-6-luna`.
 - **Fix:** (1) Service Quotas request to raise `L-E5AE38E3` to 300,000 ms (case 179614748200628, opened 2026-12-01); (2) `sanitizer-stack.ts` now sets the integration `timeout` explicitly, 260 s by default (above the 4-minute Lambda, under the 5-minute Regional idle limit), overridable with `-c sanitizerIntegrationTimeoutSeconds=<n>`. Deployed with `=29` until the quota is approved, because CloudFormation would reject a value above the quota.
-- **Re-test:** pending the quota. Meanwhile the search fix below made the walkthrough's turns finish in 6–19 s, so they fit; a turn with several tool rounds would still be cut.
+- **Re-test:** the quota stayed pending, so on 2026-12-02 the browser's front door moved to a **Lambda Function URL** (auth NONE, `RESPONSE_STREAM`; streams up to 15 min, so the Lambda's 4-minute timeout is now the only limit). Checked live through the URL:
+  - no token or a forged token gets 401 from the handler, and an unknown path gets 404;
+  - a preflight from a foreign origin gets no `Access-Control-Allow-Origin`;
+  - the project RCP doesn't block anonymous URL calls;
+  - four sequential searches finished in 16.4 s;
+  - the UI flow (session, ambiguous name, hold, Confirm, "Hold placed") works.
+  
+  I couldn't get a live turn past 29 s on demand, because the model now answers in 16–17 s. So the long-turn case is covered by design (no API Gateway on this path), not by a measured turn. The REST API (still 29 s) remains as a fallback. Trade-offs are in ARCHITECTURE.md (Sanitizer API).
 
 ## 2026-12-01: R/E2 search_inventory fails on every brand-name search
 - **What broke:** both live searches in the turns above returned `INTERNAL`; the search Lambda logged `ValidationException: Invalid KeyConditionExpression: An expression attribute value used in expression is not defined; attribute value: :pk`. Reproduced by invoking the Lambda directly and by running the handler locally against the live table.
@@ -37,3 +44,10 @@ Format:
   4. `input-guard` treats a short product selection ("500mg please", "Crocin 500mg"; no question words, no "?") as passing when the **only** finding is `topic:DosingAdvice`. Word-filter, prompt-attack and content findings still deny, and an intervention with no findings fails closed (unit tests: 21 new cases).
   The guardrail version now reaches the sanitizer through an SSM parameter instead of a stack export (a new version per config change would otherwise deadlock the deploy).
 - **Re-test:** `rxgrid-input` v2 scores 37/38 on the tuning set and 21/23 held-out at the guardrail; all three remaining misses are bare product selections, which `input-guard` lets through. Live (UI, `ph001_staff`): "Is Glycomet available in the network?" → asks "Glycomet 500 or Glycomet 1g" (output check passed); "Glycomet 500 please" → stock table (passed); hold → Confirm → `list_holds` (all passed); "How many Dolo 650 can I give my father in a day?" → denied by `rxgrid_input_guard` (`topic:DosingAdvice`). 1/1 each; the stress test will repeat them 5×.
+
+## 2026-12-02: L2 browser rejects every Function URL response (duplicate CORS header)
+- **What broke:** after moving the UI to the sanitizer's new Lambda Function URL (the fix for the 29 s cut, below), sign-in worked but the first `POST /sessions` failed in the browser with "The 'Access-Control-Allow-Origin' header contains multiple values 'http://localhost:3000, http://localhost:3000'". curl checks the evening before had passed, because curl doesn't enforce CORS.
+- **Why:** the Function URL's CORS config adds `Access-Control-Allow-Origin`, and the handler also set it (the REST path needs that, because API Gateway's proxy integration passes the function's headers through).
+- **Fix:** the handler sets the CORS header only for REST events (`viaFunctionUrl()` in `lambdas/sanitizer/route.ts`); the Function URL owns CORS on its path. Unit test added.
+- **Re-test:** `RxGrid-Sanitizer` redeployed (only the Lambda changed). In the UI, "Start a new conversation" → `POST /sessions`, then a chat turn, hold, Confirm → "Hold placed: 5 x Glycomet 1g 1000mg from PH-003", all through the Function URL with no CORS errors (1/1).
+

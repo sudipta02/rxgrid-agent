@@ -34,7 +34,7 @@ The runner warns if the label doesn't match the deployment: hook events in a "ba
 Prerequisites: the stacks are deployed, `npm run seed` and `npm run seed:users` have run, and you're in the repo root.
 
 ```powershell
-$env:SANITIZER_URL = "<RxGrid-Sanitizer API URL>"
+$env:SANITIZER_URL = "<RxGrid-Sanitizer.SanitizerFunctionUrl>"   # not the REST URL: it cuts turns at 29 s
 $env:STRESS_CLIENT_ID = "<RxGrid-Auth StressTestClientId>"
 $env:AWS_PROFILE = "rxgrid"
 $env:CEDAR_LOG_GROUPS = "aws/spans"   # gateway policy spans (DOCS-CHECK 40); in LOG_ONLY they show "LOG_ONLY" without a per-call verdict

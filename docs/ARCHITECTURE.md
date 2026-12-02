@@ -146,16 +146,24 @@ Synthesized, not deployed. The harness execution role invokes the hooks synchron
 
 ## Sanitizer API (`infra/lib/sanitizer-stack.ts`, `lambdas/sanitizer/`)
 
-Synthesized, not deployed. It is the only path from a browser to the harness.
+Deployed. It is the only path from a browser to the harness.
 
 ```
-browser ──Bearer <access token>──► API Gateway REST (Regional, Cognito authorizer, access-token scope,
-                                    throttle 5 rps / burst 10)
-          ──► sanitizer Lambda (streaming, NDJSON)
+browser ──Bearer <access token>──► Lambda Function URL (auth NONE, RESPONSE_STREAM, CORS = allowed origins)
+          ──► sanitizer Lambda (streaming, NDJSON; reserved concurrency 5)
+                ├─ verifies the Cognito ACCESS token itself on every route (aws-jwt-verify:
+                │  signature, issuer, token_use=access, client ID, expiry) before anything else
                 ├─ Sessions table (GetItem/PutItem/UpdateItem only)
                 ├─ InvokeHarness over HTTPS with the SAME bearer token (JWT harness; no IAM)
                 └─ User Gateway tools/call with the SAME token (Authorization + x-rxgrid-user-token)
 ```
+
+**Front door: Function URL, not API Gateway (2026-12-02).** The first design used an API Gateway REST API with a Cognito authorizer. Live, its integration timeout (29 s, and the account quota `L-E5AE38E3` is 29 s too) cut every streamed turn at 29.8 s, even in STREAM mode (BREAKS 2026-12-01). The Function URL streams for up to 15 minutes, so the Lambda's 4-minute timeout is now the only limit. Trade-offs:
+- **Auth type NONE** only means Lambda checks no AWS credentials. Anyone can reach the URL, but the handler verifies the person's Cognito access token before any route does anything; a missing or forged token gets 401, an unknown path 404 (checked live). It's the same check the REST authorizer did, and the harness and User Gateway check the token again.
+- The public resource policy has two statements: `lambda:InvokeFunctionUrl` with `FunctionUrlAuthType = NONE`, and `lambda:InvokeFunction` only with `InvokedViaFunctionUrl = true`. So nobody can call the function directly through the Lambda API.
+- **Throttling:** API Gateway's 5 rps / burst 10 is replaced by **reserved concurrency 5**. At most 5 requests run at once, and more get 429. That caps model spend just as well; it isn't a per-user limit.
+- **CORS:** the Function URL's CORS config owns the headers on its path. The handler adds `Access-Control-Allow-Origin` only for REST events, because a second copy makes browsers reject the response (BREAKS 2026-12-02).
+- The REST API still exists, with the same Lambda and same checks, as a fallback. It is still limited to 29 s until the quota is raised; remove it once the URL has been through the stress test.
 
 | Route | Body (anything else → 400 `UNEXPECTED_FIELDS`) | Does |
 |---|---|---|

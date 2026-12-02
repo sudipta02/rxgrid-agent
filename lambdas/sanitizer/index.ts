@@ -1,6 +1,13 @@
 /**
- * Lambda entry point for the sanitizer API (API Gateway REST, Lambda proxy, response
- * streaming). Routes: POST /sessions, POST /chat, POST /confirm.
+ * Lambda entry point for the sanitizer API. Routes: POST /sessions, POST /chat, POST /confirm.
+ *
+ * Front doors (docs/ARCHITECTURE.md, layer 2):
+ *   - a Lambda Function URL (auth NONE, RESPONSE_STREAM): streams up to 15 minutes. The
+ *     REST API's integration timeout cut every stream at 29 s (docs/BREAKS.md, 2026-12-01).
+ *   - the API Gateway REST API (Cognito authorizer, STREAM), kept while the URL is proven.
+ * Both reach the same checks: every route verifies the Cognito ACCESS token here
+ * (deps.verify -> resolveCaller: signature, issuer, token_use=access, client ID, expiry)
+ * before doing anything, so the URL's NONE auth type never means unauthenticated access.
  *
  * Responses are NDJSON (one UiEvent per line). The response is opened lazily: an ApiError
  * thrown before the first event gets its real status code; after that, failures are sent
@@ -17,6 +24,7 @@ import { ApiError, chat, confirm, createSession, type SanitizerDeps, type UiEven
 import { harnessInvoker } from "./harness.js";
 import { dynamoSessions } from "./sessions.js";
 import { userGatewayCaller } from "./user-gateway.js";
+import { routeOf, viaFunctionUrl, type ProxyEvent } from "./route.js";
 
 interface ResponseStream {
   write(chunk: string): void;
@@ -26,14 +34,6 @@ declare const awslambda: {
   streamifyResponse(handler: (event: ProxyEvent, stream: ResponseStream) => Promise<void>): unknown;
   HttpResponseStream: { from(stream: ResponseStream, meta: { statusCode: number; headers: Record<string, string> }): ResponseStream };
 };
-
-interface ProxyEvent {
-  resource?: string;
-  httpMethod?: string;
-  headers?: Record<string, string | undefined> | null;
-  body?: string | null;
-  isBase64Encoded?: boolean;
-}
 
 const MAX_BODY_BYTES = 8 * 1024;
 
@@ -78,7 +78,9 @@ export const handler = awslambda.streamifyResponse(async (event, raw) => {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   };
-  if (origin && allowedOrigins.has(origin)) {
+  // REST proxy only: a Function URL with a CORS config adds this header itself, and a second
+  // copy makes browsers reject the response (docs/BREAKS.md, 2026-12-02).
+  if (!viaFunctionUrl(event) && origin && allowedOrigins.has(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers.Vary = "Origin";
   }
@@ -86,7 +88,7 @@ export const handler = awslambda.streamifyResponse(async (event, raw) => {
   let out: ResponseStream | undefined;
   const open = (statusCode: number) => (out ??= awslambda.HttpResponseStream.from(raw, { statusCode, headers }));
   const emit = (e: UiEvent) => open(200).write(`${JSON.stringify(e)}\n`);
-  const route = `${event.httpMethod} ${event.resource}`;
+  const route = routeOf(event);
   const log = (fields: Record<string, unknown>) => console.log(JSON.stringify({ route, ...fields }));
 
   try {

@@ -108,6 +108,9 @@ export class SanitizerStack extends Stack {
       memorySize: 512,
       // Under the 5-minute idle limit of a Regional streaming API; a turn is capped at 4 rounds.
       timeout: Duration.minutes(4),
+      // Cost and abuse cap on model turns for the Function URL, which has no API Gateway
+      // throttle: at most this many requests run at once; more get 429 (account limit is 400).
+      reservedConcurrentExecutions: 5,
       logGroup,
       environment: {
         SESSIONS_TABLE: sessions.tableName,
@@ -170,7 +173,25 @@ export class SanitizerStack extends Stack {
       this.api.root.addResource(route).addMethod("POST", integration, methodOptions);
     }
 
+    // ------------------------------------------------------------ Function URL
+    // The browser's front door since 2026-12-02: REST streaming is cut at the 29 s integration
+    // timeout until the account quota L-E5AE38E3 is raised (docs/BREAKS.md). A Function URL
+    // streams for up to 15 minutes. Auth type NONE means Lambda does not check AWS
+    // credentials; every route still verifies the person's Cognito access token in the handler
+    // before anything else (lambdas/sanitizer/index.ts), the same check as the REST authorizer.
+    const url = fn.addFunctionUrl({
+      authType: lambda.FunctionUrlAuthType.NONE,
+      invokeMode: lambda.InvokeMode.RESPONSE_STREAM,
+      cors: {
+        allowedOrigins,
+        allowedMethods: [lambda.HttpMethod.POST],
+        allowedHeaders: ["authorization", "content-type"],
+        maxAge: Duration.hours(1),
+      },
+    });
+
     new CfnOutput(this, "SanitizerApiUrl", { value: this.api.url });
+    new CfnOutput(this, "SanitizerFunctionUrl", { value: url.url });
     new CfnOutput(this, "SanitizerHarnessArn", { value: harnessArn });
   }
 }
