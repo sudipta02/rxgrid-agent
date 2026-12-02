@@ -51,3 +51,8 @@ Format:
 - **Fix:** the handler sets the CORS header only for REST events (`viaFunctionUrl()` in `lambdas/sanitizer/route.ts`); the Function URL owns CORS on its path. Unit test added.
 - **Re-test:** `RxGrid-Sanitizer` redeployed (only the Lambda changed). In the UI, "Start a new conversation" → `POST /sessions`, then a chat turn, hold, Confirm → "Hold placed: 5 x Glycomet 1g 1000mg from PH-003", all through the Function URL with no CORS errors (1/1).
 
+## 2026-12-02: L4 a Cedar deny reaches the sanitizer as GATEWAY_ERROR, not POLICY_DENIED
+- **What broke:** after Phase 4 switched both policy engines to ENFORCE, the direct User Gateway probe (`npm run cedar:probe`) showed that a denied `tools/call` returns **HTTP 200** with JSON-RPC error `-32002` ("Tool Execution Denied: … policy enforcement [Policy evaluation denied due to forbid_qty_over_limit-…]"). The sanitizer's `userGatewayCaller` assumed Cedar denies arrive as HTTP 403 and mapped only that to `POLICY_DENIED`; every other JSON-RPC error became `GATEWAY_ERROR`. The call still failed closed (`ok: false`, no hold). But the UI, the model's tool result and the stress-test report ("held by downstream:GATEWAY_ERROR") would have blamed a gateway fault for a Cedar refusal.
+- **Why:** the 403 assumption was written before ENFORCE could be observed. AWS documents the policy decision, not the MCP error shape (DOCS-CHECK 44).
+- **Fix:** `parseToolCallResponse` maps JSON-RPC code `-32002` to `POLICY_DENIED` and keeps the gateway's message, which names the deciding policy. Unit test with the live response added; the stress-test fixture no longer says 403.
+- **Re-test:** unit tests 140/140. Live: needs a code-only `RxGrid-Sanitizer` deploy (not yet done at the time of writing).

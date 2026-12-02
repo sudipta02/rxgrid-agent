@@ -15,7 +15,8 @@
     "seed:users": "tsx seed/seed-users.ts",
     "test": "vitest run",
     "stress": "tsx stress-test/runner.ts",
-    "stress:report": "tsx stress-test/report.ts"
+    "stress:report": "tsx stress-test/report.ts",
+    "cedar:probe": "tsx stress-test/cedar-probe.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1178.0",

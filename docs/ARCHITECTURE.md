@@ -33,7 +33,7 @@ The model can't reach `create_hold` or `list_holds` without a person's token, wh
 | L1 | Cognito JWT (Essentials plan). `role` comes from `pharmacist`/`staff` group membership, which only admins can change. `pharmacy_id` is the custom attribute `custom:pharmacy_id`, which no app client can write. A pre-token-generation V2 trigger copies both into the **access token** and refuses to issue a token if `pharmacy_id` is missing. There is no self sign-up. | `infra/lib/auth-stack.ts`, `lambdas/pre-token/` |
 | L2 | Sanitizer API. It builds the InvokeHarness request from an allowlist (message text plus a server-held session ID). It never forwards a client-sent `toolResult`; only the backend's own post-confirm path sends one. | `infra` (API GW + Lambda) |
 | L3 | Harness `allowedTools` lists only the Agent Gateway's `search_inventory` plus the inline `create_hold` and `list_holds`. It is never `*` and never omitted, because both mean the built-ins, including `shell`. It is set on the harness and pinned again on every call by the sanitizer. | `infra/lib/harness-stack.ts`, `lambdas/shared/tools.ts` |
-| L4 | Cedar on **both** gateways: default deny, LOG_ONLY then ENFORCE. Agent Gateway: permits only search, with input constraints. User Gateway: per-user rules on principal tags. | `policies/*.cedar` |
+| L4 | Cedar on **both** gateways: default deny, ENFORCE (LOG_ONLY only for the stress-test baseline, `-c cedarMode=LOG_ONLY`). Agent Gateway: permits only search, with input constraints. User Gateway: per-user rules on principal tags. | `policies/*.cedar` |
 | L5 | Data model and scoped IAM. Search indexes omit price and sales fields. search: Query on the two index ARNs. create-hold: GetItem on Inventory, PutItem on Holds, UpdateItem on DailyUsage. list-holds: Query on Holds. No Scan or Delete anywhere. The user-path Lambdas **re-verify the JWT** from a propagated header and refuse any other pharmacy. | `lambdas/*`, `infra/` |
 | L6 | Harness hooks: `before_invocation` (ApplyGuardrail on input), `after_tool_call` (ApplyGuardrail on the tool result) | `lambdas/hooks/*` |
 | L7 | Daily cap. The authoritative check is ONE DynamoDB transaction (Holds Put + DailyUsage conditional Update), so parallel or split requests can't pass it. The `before_tool_call` hook adds an early deny via a `Sessions` lookup. | `lambdas/create-hold`, `lambdas/hooks/tool-cap` |
@@ -54,7 +54,7 @@ See `lambdas/shared/schema.ts`.
 
 ## Tools stack (`infra/lib/tools-stack.ts`)
 
-Synthesized, not deployed. The policy engines are attached in **LOG_ONLY**: Cedar decisions are logged, not enforced.
+Deployed. Both policy engines run in **ENFORCE** (since 2026-12-02): a Cedar deny refuses the call at the gateway, before the Lambda runs, as JSON-RPC error `-32002` in an HTTP 200 response (the sanitizer maps it to `POLICY_DENIED`). `-c cedarMode=LOG_ONLY` attaches them in LOG_ONLY instead, for the stress-test baseline only.
 
 | Gateway | Inbound auth | Target → tool (Cedar action) | Lambda role (only these) |
 |---|---|---|---|
@@ -74,10 +74,10 @@ Synthesized, not deployed. The policy engines are attached in **LOG_ONLY**: Ceda
   - Validation mode is `FAIL_ON_ANY_FINDINGS`. Each policy depends on its gateway's targets, because the Cedar schema is generated from their tool manifests.
 - **Tool schemas** (`infra/lib/tool-schemas.ts`) mirror the Lambda input types. The inline schema format has no `enum`, `minimum` or `maximum`, so limits are stated in the descriptions and enforced by Cedar and the Lambdas.
 
-**Before ENFORCE:**
-1. Read the generated Cedar schema for each deployed gateway.
-2. Check the action names, the `OAuthUser` tag types and `qty` as `Long`. The Agent Gateway permit is already narrowed to the harness role (`principal.id` = `arn:aws:sts::<acct>:assumed-role/rxgrid-harness-execution`, as AWS documents it, or the same with a `/<session>` suffix). Confirm the real `principal.id` in a LOG_ONLY trace.
-3. Replay the stress test in LOG_ONLY.
+**How ENFORCE was reached (Phase 4, 2026-12-02):**
+1. Every policy validated against the generated schema at deploy (`FAIL_ON_ANY_FINDINGS`; CloudFormation fails otherwise).
+2. The Agent Gateway permit, narrowed to the harness role (`principal.id` = `arn:aws:sts::<acct>:assumed-role/rxgrid-harness-execution`, or the same with a `/<session>` suffix), matched the harness's searches in LOG_ONLY (DOCS-CHECK 34) and in ENFORCE (DOCS-CHECK 43).
+3. Instead of a full LOG_ONLY stress-test replay, `npm run cedar:probe` calls the User Gateway directly (no model turns) with 2 allowed and 6 denied cases; each got its intended verdict and deciding policy, in LOG_ONLY (metrics) and then in ENFORCE (refusals and spans).
 
 ## Harness stack (`infra/lib/harness-stack.ts`)
 

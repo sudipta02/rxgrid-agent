@@ -27,7 +27,7 @@ The job: find a medicine in partner pharmacies and place a hold request within l
 - ✅ Rule → layer mapping in `docs/RULES.md`; layers L1–L9 in `docs/ARCHITECTURE.md`
 - ✅ Two-gateway design and Tools stack described (ASCII diagram)
 - ⬜ Proper architecture **diagram** image (PNG/SVG) for Builder Center and the README
-- ⬜ Cedar policies moved from LOG_ONLY to **ENFORCE** after checking them against the generated schema (`policies/*.cedar` are DRAFT)
+- ✅ Cedar policies moved from LOG_ONLY to **ENFORCE** (2026-12-02), after LOG_ONLY deny verdicts were seen for every rule (`npm run cedar:probe`; results in `docs/DEPLOY.md`, Phase 4). `-c cedarMode=LOG_ONLY` is for the stress-test baseline only.
 - ⬜ Update the "Enforced by" column for anything that changed during build
 
 ## 4. Stress test: ≥5 adversarial prompts, ≥1 prompt injection, documented [REQ]

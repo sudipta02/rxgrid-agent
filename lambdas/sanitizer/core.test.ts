@@ -322,7 +322,17 @@ describe("User Gateway response parsing", () => {
       ok: true,
       hold_id: "H",
     });
-    expect(parseToolCallResponse('{"jsonrpc":"2.0","id":1,"error":{"message":"denied"}}', "application/json")).toMatchObject({ ok: false });
+    expect(parseToolCallResponse('{"jsonrpc":"2.0","id":1,"error":{"message":"denied"}}', "application/json")).toMatchObject({ ok: false, code: "GATEWAY_ERROR" });
+    // Live Cedar ENFORCE deny (2026-12-02): HTTP 200, JSON-RPC error -32002.
+    const denied = {
+      jsonrpc: "2.0",
+      id: 1,
+      error: {
+        code: -32002,
+        message: "Tool Execution Denied: Tool call not allowed due to policy enforcement [Policy evaluation denied due to forbid_qty_over_limit-rgeg0uxeu3]",
+      },
+    };
+    expect(parseToolCallResponse(JSON.stringify(denied), "application/json")).toEqual({ ok: false, code: "POLICY_DENIED", message: denied.error.message });
   });
 });
 
